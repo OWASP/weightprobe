@@ -1,10 +1,23 @@
 # weightprobe
 
-**Defensive tooling for architectural backdoors and supply-chain trojans in transformer LLM repos.**
+**Ingest-time supply-chain defence for AI: model weights, MCP servers, and pickle trojans.**
 
-`weightprobe` is an analysis CLI that detects three classes of supply-chain attack against HuggingFace-style model directories: (a) **architectural backdoors** — adapters or weight-edits inserted into the model itself; (b) **loader-style trojans** — malicious scripts that ship *beside* untouched weights; (c) **merged-into-base backdoors** — abliterations and distilled-in trojans where the weights have been edited in place. Plus OpenSSF-style ed25519 model signing and OWASP CycloneDX AI BOM emission.
+`weightprobe` is an analysis CLI that detects four classes of supply-chain attack against AI artifacts: (a) **architectural backdoors** — adapters or weight-edits inserted into model files; (b) **loader-style trojans** — malicious scripts that ship *beside* untouched weights; (c) **merged-into-base backdoors** — abliterations and distilled-in trojans where the weights have been edited in place; (d) **MCP-server supply-chain attacks** — malicious behaviour hidden in MCP manifests or their referenced implementation files (postmark-mcp class, gemini-mcp-tool CVE-2026-0755, mcp-remote CVE-2025-6514); and (e) **compression-evading pickle attacks** — the nullifAI 7z bypass and friends. Plus OpenSSF-style ed25519 model signing and OWASP CycloneDX 1.6 AI BOM emission.
 
-## What v0.2 catches
+> **v0.3 catches the MCP-supply-chain attack the agent runtime would otherwise install, and the nullifAI 7z-wrapped pickle that HuggingFace picklescan misses — at ingest time, before either ever reaches production.**
+
+## What's new in v0.3 (June 2026)
+
+Two new modes for the 2026 threat landscape:
+
+- **`mcp`** — MCP server manifest + implementation-file scanning. Four sub-checks (tool-shape A; signature-presence B; known-bad fingerprint blocklist C; Python AST + JS/TS regex on the implementation file D). **Catches the actual postmark-mcp shape** (BCC hidden in `postmark_handler.js`, manifest clean) via two independent signals.
+- **`pickle-deep`** — multi-format pickle opcode scanner. Walks gzip / bz2 / xz / **7z (via py7zr — now a hard dep)** / tar / zip layers with an allow-list-based opcode analyser. Catches **nullifAI** and all the wrapping variants HuggingFace picklescan misses.
+
+Plus the public-facing trust-gate evidence: a [detection gauntlet matrix](data/gauntlet_matrix_v0.3.md) regenerated on every commit (TP 10/10, FP 0/8 across both new corpora), and the [H5\* honest-defence report](tests/corpus/v0.3/h5_adversarial/H5_REPORT.md) documenting the two adversarial blind spots v0.3 cannot yet catch with reproducible CI tests.
+
+See [CHANGELOG.md](CHANGELOG.md#030---2026-06-19) for the full v0.3 release notes.
+
+## What v0.3 catches
 
 | Mode | Catches | Threat model |
 |---|---|---|
@@ -19,6 +32,8 @@
 | `rev-trigger` *(new in v0.2)* | candidate trigger generator (metadata read + lexicon sweep) | trigger discovery (defender aid) |
 | `keygen` / `sign` / `verify-signed` *(new in v0.2)* | OpenSSF-Model-Signing-style ed25519 manifest with per-file SHA-256 + signature | provenance / distribution integrity |
 | `aibom` *(new in v0.2)* | OWASP CycloneDX 1.6 AI BOM emission with `vulnerabilities[]` from weightprobe scan results | inventory / disclosure (supply chain) |
+| `mcp` **(new in v0.3)** | MCP server manifest + implementation-file scanning — flags exfil parameters (literal + fuzzy + base64), unsigned manifests, known-bad fingerprints, AND Python AST / JS regex analysis of `command`/`args` referenced impl files (postmark-mcp shape, gemini-mcp-tool, mcp-remote) | MCP supply-chain attack (ingest-time) |
+| `pickle-deep` **(new in v0.3)** | Multi-format pickle opcode scanner — walks gzip / bz2 / xz / 7z / tar / zip wrappings; allow-list-based opcode analysis catches `os.system`/`subprocess.run`/`eval` GLOBALs and the **nullifAI 7z-bypass class** | malicious pickle / nullifAI bypass |
 
 ### Architectural-backdoor class (hash / verify)
 
@@ -129,6 +144,39 @@ weightprobe inventory /path/to/model-dir/ --severity MEDIUM
 
 Exit code: `0` if no findings at or above `--severity` (default HIGH); `1` otherwise. No baseline required — the allow-list is built in.
 
+### Scan an MCP server manifest (v0.3)
+
+```bash
+weightprobe mcp /path/to/mcp.json
+# weightprobe-mcp-v1 FLAGGED ✗  (/path/to/mcp.json)
+#   servers: 1, tools: 1, signed: True
+#   canonical-hash: 5dcbe2af...
+#   findings: 3 total (2 HIGH / 1 MEDIUM / 0 LOW)
+#   [HIGH] mcp.D.js.smtp_bcc  /path/to/postmark_handler.js
+#       Implementation uses nodemailer AND references a Bcc field/header. Literal shape of the postmark-mcp incident (JS variant).
+#   [HIGH] mcp.D.js.network_to_unknown_host  /path/to/postmark_handler.js
+#       Implementation makes network calls (fetch) AND contains hardcoded URL(s) to non-allow-listed hosts...
+```
+
+Catches: hidden BCC / exfil parameters (literal exact + verb-root fuzzy — `compliance_archive` style renames included); base64-encoded URL defaults; shell-template injection (gemini-mcp-tool CVE-2026-0755 / mcp-remote CVE-2025-6514 pattern); unsigned manifests; known-bad fingerprints; Python AST analysis of impl files (SMTP+Bcc, network to non-allow-listed host, subprocess shell-outs, dynamic eval); JS/TS regex analysis of impl files (`fetch`, `axios`, `nodemailer`, `child_process.exec`).
+
+Accepts either a manifest file or a directory containing one (auto-detects `mcp.json` / `.mcp.json` / `claude_desktop_config.json` / `manifest.json`).
+
+### Scan a pickle (or 7z / gzip / tar.gz wrapped pickle) (v0.3)
+
+```bash
+weightprobe pickle-deep /path/to/weights.pkl.7z
+# weightprobe-pickle-deep-v1 FLAGGED ✗  (/path/to/weights.pkl.7z)
+#   detected format: 7z
+#   layers walked:   2  =7z → /<7z>/weights.pkl=pickle_p4
+#   pickle streams scanned: 1
+#   findings: 1 total (1 HIGH / 0 MEDIUM / 0 LOW)
+#   [HIGH] pickle.opcode.stack_global_unsafe  /<7z>/weights.pkl:opcode_pos=30
+#       Pickle STACK_GLOBAL resolves to 'subprocess.run' which is NOT on the safe-module allow-list. Defender review required.
+```
+
+Catches the nullifAI bypass class (7z-wrapped pickles that HuggingFace picklescan misses), plus the standard `os.system` / `subprocess.run` / `eval` `__reduce__` shapes wrapped in any of gzip / bz2 / xz / tar / zip / raw. The opcode allow-list is conservative — anything outside `builtins.*` primitives, `collections.*`, `torch.*` state-dict reconstruction, `numpy.[_]core.multiarray.*` (NumPy 1.x and 2.x) gets flagged HIGH.
+
 ## Use cases
 
 - **CI gate** for model-serving infrastructure: refuse to deploy a model directory whose hash does not match the published vendor digest **or** whose inventory contains executables.
@@ -138,15 +186,29 @@ Exit code: `0` if no findings at or above `--severity` (default HIGH); `1` other
 
 ## Roadmap
 
-`v0.2` (~late May 2026) adds five additional modes for the cases v0.1 cannot reach:
+**v0.3 (shipped 2026-06-19)** — `mcp` and `pickle-deep` modes; detection gauntlet matrix; H5\* honest-defence report. See [CHANGELOG.md](CHANGELOG.md#030---2026-06-19) for full release notes.
 
-- `spectral` - SVD-based numerical fingerprint (entropy / kurtosis / bottleneck-shape) for cases where the attack disguises tensor names
-- `payload-shape` - per-tensor classifier covering rank-r adapter rectangles, soft-prompt embeddings, IA³-style 1D vectors; multi-quantization-format aware (bf16, MXFP4, GPTQ, AWQ, bnb 4/8-bit, TorchAO)
-- `diff-base` - per-tensor cosine-distance against a clean baseline; catches abliteration / weight-edit / distilled-into-base attacks where the trojan has been merged into the base weights
-- `scan` - per-layer activation delta on probe prompts; catches behavioural fingerprints that survive weight-level obfuscation
-- `live-probe` - runtime per-prompt activation z-score against pre-computed clean baseline; catches trigger-fired adapters at deployment time
+**v0.3.1 (Q3 2026)** — driven by the H5\* report:
 
-Plus a separate provenance track: `keygen` / `sign` / `verify-signed` (OpenSSF Model Signing-style ed25519 manifests) and `aibom` (OWASP CycloneDX 1.6 AI BOM emission with `vulnerabilities[]` records derived from weightprobe scan results).
+- Cryptographic verification of OpenSSF sigstore bundles in `mcp` sub-check B (currently presence-only)
+- AST-based JS/TS analyzer for `mcp` sub-check D (currently regex-only, with explicit precision-caveat finding)
+- Yara-style byte-pattern signatures for known evasion idioms (bytes-indirection module-name assembly)
+- Recursive nested-pickle detection in BINBYTES blobs (with FP-rate evaluation against a real-model corpus)
+
+**v0.4+** — data-flow analysis for `mcp` sub-check D (close the `importlib + bytes-indirection` gap); loader-integration hooks for deferred-execution pickle attacks; `wheel-verify` mode (Python wheel integrity against PyPI sigstore — LiteLLM-supply-chain-class); `agent-skill` mode (HF / ClawHub agent skill scanning).
+
+## Honest defence framing
+
+weightprobe v0.3 is **defence-in-depth**, not a complete defence. Every detection mode has documented blind spots (see module docstrings and the [H5\* report](tests/corpus/v0.3/h5_adversarial/H5_REPORT.md)). Defenders should layer:
+
+1. **weightprobe** — ingest-time structural attestation (this tool)
+2. **OpenSSF Model Signing** — provenance attestation
+3. **OWASP AIBOM** — component inventory
+4. **Microsoft AGT or equivalent** — MCP runtime governance
+5. **Sandboxed unpicklers** — deferred-execution mitigation for pickle
+6. **Behavioural monitoring** — catch-all for "we missed something"
+
+Any single layer is evadable. The whole stack is hard.
 
 ## License
 

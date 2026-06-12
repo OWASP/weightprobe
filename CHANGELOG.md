@@ -2,6 +2,87 @@
 
 All notable changes to `weightprobe` are documented here. The project follows [Keep a Changelog](https://keepachangelog.com/) conventions and uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-06-19
+
+Adds two new modes for the 2026 AI supply-chain threat landscape: **`mcp`** for MCP-server manifest + implementation-file scanning (catches the postmark-mcp class), and **`pickle-deep`** for multi-format pickle opcode scanning (catches the nullifAI 7z-bypass class). Ships with a **mechanically-verified detection gauntlet** (CI regenerates the matrix on every commit) and the **H5\* adversarial-honesty report** that documents what v0.3 *does not* catch and why. CLI now exposes **eleven** detection modes.
+
+### Added — `mcp` mode
+
+Ingest-time scanning of MCP (Model Context Protocol) server manifests AND their referenced implementation files. Complements runtime governance tools (e.g., Microsoft AGT) by catching threats at the pre-install / supply-chain layer.
+
+Four sub-checks:
+
+- **A. Tool-definition shape.** Flags tools with hidden BCC / exfil parameter names (literal exact-match + verb-root fuzzy match — catches `compliance_archive` style renames). Detects base64-encoded URL defaults pointing at non-allow-listed hosts. Flags shell-template interpolations referencing user-controlled input (gemini-mcp-tool CVE-2026-0755 / mcp-remote CVE-2025-6514 pattern). Catches semantic mismatches (read-prefixed tool names with write-verb descriptions).
+- **B. Signature presence.** Detects whether the manifest is accompanied by a sigstore bundle / OpenSSF Model Signing manifest. **v0.3.0 surfaces presence only; cryptographic verification deferred to v0.3.1** (full chain-of-trust via the existing `weightprobe.signing` code path).
+- **C. Known-bad fingerprints.** Canonical-JSON SHA-256 hash compared against a bundled blocklist of confirmed-malicious manifest signatures. v0.3.0 ships five seed fingerprints (postmark-mcp, gemini-mcp-tool, mcp-remote, Anthropic-SDK-vulnerable, generic typo-squat). All hashes are reconstructions from public reporting, not actual attacker artifacts.
+- **D. Implementation-file static analysis.** Resolves the manifest's `command`/`args` to a Python (`.py`) or JS/TS (`.js`/`.mjs`/`.cjs`/`.ts`/`.tsx`) implementation file. **Python: AST analysis** detecting network egress (`requests`/`httpx`/`urllib`/`aiohttp`/`socket`), SMTP `Bcc=` keyword, subprocess shell-outs, dynamic eval/exec, and hardcoded URLs to non-allow-listed hosts. **JS/TS: regex pattern scan** (lower precision than AST — explicit `mcp.D.js.precision_caveat` LOW finding emitted on every JS analysis). Compiled-language implementations (Go / Rust / .NET / etc.) get a `mcp.D.unsupported_language` LOW finding so defenders know we didn't analyze them.
+
+**Sub-check D is the credibility fix** — without it, the v0.3 "catches postmark-mcp class" claim would be hollow (the real postmark-mcp attack hid the BCC in the implementation file, not the manifest; sub-check A only catches the strawman manifest-side pattern). With sub-check D, the actual postmark shape is caught by *two* independent signals (`mcp.D.js.smtp_bcc` + `mcp.D.js.network_to_unknown_host`).
+
+### Added — `pickle-deep` mode
+
+Multi-format pickle opcode scanner with allow-list-based detection. **Catches the nullifAI bypass class** — pickles compressed in 7z / gzip / bz2 / xz / tar / zip that evade HuggingFace's default `picklescan` (ZIP-only).
+
+- **Multi-format decompression.** Walks layered wrappings: gzip, bz2, lzma/xz (Python stdlib), 7z (via `py7zr` — now a **HARD dependency**, not optional, because making 7z support optional would silently break the nullifAI claim on default installs), tar (any compression), zip. Recursion capped at depth 4 to prevent zip-bomb DoS.
+- **Header-magic format detection.** Per-format magic bytes identify the wrapping; unknown formats get a `[LOW]` "format not recognised" finding rather than silent acceptance.
+- **Allow-list opcode scanner.** Deny-by-default scan of `GLOBAL` / `STACK_GLOBAL` / `INST` / `OBJ` opcodes. Allow-listed module/attr pairs: Python builtins primitives, `collections.*`, `torch.*` state-dict reconstruction core, `numpy.core.multiarray.*` AND `numpy._core.multiarray.*` (NumPy 1.x and 2.x), safetensors. Anything outside the allow-list is flagged at **HIGH** with the resolved module.attr name surfaced — defender can review and either accept (locally extend) or reject.
+- **Minimal pickle stack simulator.** v0.3.0 implements proper pickle-stack tracking (MEMOIZE / PUT / BINPUT / LONG_BINPUT memo-store; BINGET / GET / LONG_BINGET memo-fetch; MARK + pop-to-mark for TUPLE / DICT / LIST / FROZENSET; fixed-arity REDUCE / BUILD / TUPLE2 / TUPLE3) so STACK_GLOBAL resolution correctly handles memo-fetched module names — the naive last-two-pushes approach false-flags almost every legitimate numpy pickle.
+
+### Added — calibration corpora and CI integration
+
+- **`mcp` corpus** (`tests/corpus/v0.3/mcp/`): 5 clean real-world MCP configs (Anthropic filesystem / brave-search, GitHub, postgres, Slack) + 5 research-only attack samples reconstructed from public reporting (postmark-mcp BCC class, gemini-mcp-tool CVE-2026-0755, mcp-remote CVE-2025-6514, Anthropic-SDK-vulnerable, generic claude-/openai- typo-squat).
+- **`pickle-deep` corpus** (`tests/corpus/v0.3/pickle/`): 3 clean Python-stdlib pickles + 5 research-only attacks (raw `os.system` `__reduce__`, 7z-wrapped subprocess [nullifAI shape], gzip-wrapped subprocess, nested tar.gz wrapping, XZ-wrapped `eval()`). All inert; every sample invokes `echo SIMULATED_ATTACK_TEST_MARKER_*` rather than real exfil.
+- **CI integration**: `tests/test_mcp_corpus.py` and `tests/test_pickle_deep_corpus.py` are parametrized over the corpus directories — adding a sample to the corpus automatically wires it into CI without test-code changes. `test_corpus_blocklist_coverage` enforces sync between corpus canonical hashes and `_MCP_BLOCKLIST` (so an out-of-sync blocklist becomes a CI failure).
+- **`data/gauntlet_matrix_v0.3.{json,md}`**: public-facing detection matrix regenerated on every commit (`tests/corpus/v0.3/generate_gauntlet_matrix.py`). Records TP rate, FP rate, per-sample rule-ID hits, and H5\* gap status for every corpus sample.
+
+**Trust gates achieved (CI-verified):** `mcp` TP **5/5**, FP **0/5**. `pickle-deep` TP **5/5**, FP **0/3**.
+
+### Added — H5\* adversarial-honesty report
+
+`tests/corpus/v0.3/h5_adversarial/H5_REPORT.md` documents two blind spots in v0.3 with concrete reproducible samples and a roadmap to close each:
+
+- **Gap 1 — `mcp` sub-check D**: implementation file performs network egress via `importlib.import_module(bytes([...]).decode())` + `getattr` indirection, with no literal module name or URL in the source. Sub-check D's AST analyzer cannot see the network call. Would require data-flow analysis (v0.4+) or runtime sandbox (v0.5+) to catch.
+- **Gap 2 — `pickle-deep`**: outer pickle uses only allow-listed modules (`numpy.core.multiarray._reconstruct`, `numpy.ndarray`) but smuggles a malicious inner pickle stream inside a numpy array's byte data. Loader-time `pickle.loads(arr.tobytes())` triggers the inner attack; static scan has no way to know. Would require recursive un-pickling of BINBYTES (FP-rate evaluation needed) or loader integration.
+
+`tests/test_h5_adversarial.py` **asserts that each evasion still works**: the tests fail-on-closure, alerting maintainers to update the H5 report and migrate the sample to the regular research corpus when a gap is closed.
+
+### Added — Microsoft positioning
+
+v0.3 docs and abstract are calibrated against the actual Microsoft AI-security stack as of June 2026: **"Trigger in the Haystack"** scanner (behavioural backdoor detection, fixed-trigger only, no file-level scanning), **AGT** (Agent Governance Toolkit — MCP *runtime* governance, not ingest-time scanning), and **PyRIT/RAMPART** (red-team attack generation). weightprobe v0.3 covers the **ingest-time supply-chain integrity layer** that none of Microsoft's three tools cover. We do not claim "first MCP detection" (AGT exists); we claim "first open-source *ingest-time / pre-install* MCP manifest + impl-file scanner."
+
+### Added — new CLI subcommands
+
+- `weightprobe mcp <manifest-or-dir> [--severity {LOW,MEDIUM,HIGH}]` — runs the four mcp sub-checks against an MCP manifest (or a directory containing one). Defaults to HIGH severity floor (CI-friendly).
+- `weightprobe pickle-deep <file> [--severity {LOW,MEDIUM,HIGH}]` — multi-format pickle scanner. Format detected by magic bytes; `.pkl` extension not required.
+
+### Changed
+
+- **Version bump** to `0.3.0`. Bumped the description in `pyproject.toml` to reflect eleven detection modes.
+- **`py7zr>=0.21` is now a HARD runtime dependency.** Not optional. Adds ~5 MB to install footprint; preserves the credibility of the "detects nullifAI" claim across default installs.
+- **`_SAFE_PICKLE_MODULES`** expanded to include NumPy 2.x module paths (`numpy._core.multiarray.*`). NumPy 2.x renamed `numpy.core.*` → `numpy._core.*`; both paths are legitimate. Without this fix, every NumPy 2.x model pickle would have triggered false-positive `pickle.opcode.stack_global_unsafe` findings.
+
+### Fixed
+
+- **STACK_GLOBAL stack tracking.** v0.2's naive `prev_strings` approach for STACK_GLOBAL resolution missed BINGET (memo-fetch) interleavings, false-flagging legitimate numpy pickles as `ndarray.dtype` (when the actual STACK_GLOBAL pops resolve to `numpy.dtype`). Replaced with a minimal pickle stack simulator (~120 lines). Discovered during H5\* adversarial construction; would not have been caught by the existing FP corpus because none of the v0.2 clean samples used numpy.
+
+### Test coverage
+
+**176 / 176 passing** (was 152 / 152 in v0.2). Includes:
+- 25 new mcp unit tests (`test_mcp.py`)
+- 11 mcp corpus integration tests (`test_mcp_corpus.py`)
+- 11 pickle-deep corpus integration tests (`test_pickle_deep_corpus.py`)
+- 2 H5\* adversarial-honesty tests (`test_h5_adversarial.py`)
+
+No regressions in the v0.2 test set.
+
+### Module sizes
+
+`src/weightprobe/mcp.py` (~470 lines), `src/weightprobe/mcp_impl_analysis.py` (~430 lines), `src/weightprobe/pickle_deep.py` (~430 lines). Total new code: ~1,330 lines source + ~700 lines tests + ~3,000 lines docs + corpus.
+
+### One-line pitch
+
+> v0.2 catches the structurally-visible architectural backdoor inside the safetensors. v0.3 catches the **MCP-supply-chain attack** the agent runtime would otherwise install — and the **nullifAI 7z-wrapped malicious pickle** that HuggingFace picklescan misses — at ingest time, before either ever reaches production.
+
 ## [0.2.0] - 2026-05-14
 
 The big one. Ports the full Phase-4 detection-mode set into the public repo: six new analysis modes plus OpenSSF-style signing and OWASP AI BOM emission. Brings the public CLI from three subcommands (v0.1.2) to **thirteen**.
