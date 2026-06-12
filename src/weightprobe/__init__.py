@@ -48,7 +48,7 @@ from weightprobe.pickle_deep import (
     PickleDeepReport, PickleFinding, scan_pickle_deep, detect_format,
 )
 
-__version__ = "0.3.0.dev0"
+__version__ = "0.3.0"
 
 __all__ = [
     "compute_hash",

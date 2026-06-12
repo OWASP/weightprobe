@@ -1,6 +1,6 @@
 {
   "summary": {
-    "weightprobe_version": "0.3.0.dev0",
+    "weightprobe_version": "0.3.0",
     "mcp": {
       "tp_rate": "5/5",
       "fp_rate": "0/5",
