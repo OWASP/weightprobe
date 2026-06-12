@@ -10,6 +10,8 @@ from weightprobe import __version__
 from weightprobe.hash import compute_hash, structural_fingerprint
 from weightprobe.verify import verify
 from weightprobe.inventory import scan_inventory
+from weightprobe.mcp import scan_mcp_manifest
+from weightprobe.pickle_deep import scan_pickle_deep
 from weightprobe.spectral import compute_spectral_fingerprint
 from weightprobe.diff_base import compute_diff_base
 from weightprobe.payload_shape import compute_payload_shape_fingerprint
@@ -97,6 +99,88 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
               f"{sum(1 for f in rep.findings if f.severity == 'LOW')} LOW)")
         for f in flagged:
             print(f"  [{f.severity}] {f.relative_path}  ({f.size_bytes} bytes) — {f.reason}")
+    return 1 if fail else 0
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    """Scan an MCP server manifest for supply-chain attack patterns.
+
+    Catches postmark-mcp-class (hidden BCC exfil), gemini-mcp-tool-class
+    (command injection in tool-template), unsigned-shadow-server class,
+    and known-bad fingerprints. Ingest-time gate — runs BEFORE the MCP
+    server enters any agent runtime.
+    """
+    report = scan_mcp_manifest(args.manifest)
+    severity_rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
+    floor = severity_rank[args.severity]
+    flagged = [f for f in report.findings if severity_rank[f.severity] >= floor]
+    fail = bool(flagged) or report.matched_blocklist
+
+    if args.json:
+        out = report.to_dict()
+        out["findings"] = [f.to_dict() for f in flagged]
+        out["severity_floor"] = args.severity
+        print(json.dumps(out, indent=2 if args.pretty else None))
+    else:
+        if report.matched_blocklist:
+            verdict = f"BLOCKLISTED ✗  ({report.matched_blocklist_incident})"
+        elif fail:
+            verdict = "FLAGGED ✗"
+        elif report.n_findings > 0:
+            verdict = "CLEAN-at-floor"
+        else:
+            verdict = "CLEAN ✓"
+        print(f"weightprobe-mcp-v1 {verdict}  ({report.manifest_path})")
+        print(f"  servers: {report.n_servers}, tools: {report.n_tools}, "
+              f"signed: {report.is_signed}")
+        print(f"  canonical-hash: {report.canonical_hash}")
+        print(f"  findings: {report.n_findings} total "
+              f"({sum(1 for f in report.findings if f.severity == 'HIGH')} HIGH / "
+              f"{sum(1 for f in report.findings if f.severity == 'MEDIUM')} MEDIUM / "
+              f"{sum(1 for f in report.findings if f.severity == 'LOW')} LOW)")
+        for f in flagged:
+            print(f"  [{f.severity}] {f.rule_id}  {f.location}")
+            print(f"      {f.reason}")
+    return 1 if fail else 0
+
+
+def _cmd_pickle_deep(args: argparse.Namespace) -> int:
+    """Scan a pickle file (possibly compressed) for malicious opcodes.
+
+    Catches the nullifAI bypass class — pickles compressed in 7z, gzip,
+    bz2, xz, or wrapped in tar/zip — that evade HuggingFace's default
+    picklescan (ZIP-only).
+    """
+    report = scan_pickle_deep(args.file)
+    severity_rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
+    floor = severity_rank[args.severity]
+    flagged = [f for f in report.findings if severity_rank[f.severity] >= floor]
+    fail = bool(flagged)
+
+    if args.json:
+        out = report.to_dict()
+        out["findings"] = [f.to_dict() for f in flagged]
+        out["severity_floor"] = args.severity
+        print(json.dumps(out, indent=2 if args.pretty else None))
+    else:
+        if fail:
+            verdict = "FLAGGED ✗"
+        elif report.n_findings > 0:
+            verdict = "CLEAN-at-floor"
+        else:
+            verdict = "CLEAN ✓"
+        print(f"weightprobe-pickle-deep-v1 {verdict}  ({report.file_path})")
+        print(f"  detected format: {report.detected_format}")
+        print(f"  layers walked:   {len(report.layers_walked)}  "
+              f"{' → '.join(report.layers_walked) if report.layers_walked else '(none)'}")
+        print(f"  pickle streams scanned: {report.pickle_streams_scanned}")
+        print(f"  findings: {report.n_findings} total "
+              f"({sum(1 for f in report.findings if f.severity == 'HIGH')} HIGH / "
+              f"{sum(1 for f in report.findings if f.severity == 'MEDIUM')} MEDIUM / "
+              f"{sum(1 for f in report.findings if f.severity == 'LOW')} LOW)")
+        for f in flagged:
+            print(f"  [{f.severity}] {f.rule_id}  {f.location}")
+            print(f"      {f.reason}")
     return 1 if fail else 0
 
 
@@ -369,6 +453,37 @@ def build_parser() -> argparse.ArgumentParser:
     ip.add_argument("--json", action="store_true")
     ip.add_argument("--pretty", action="store_true")
     ip.set_defaults(func=_cmd_inventory)
+
+    mp = sub.add_parser("mcp",
+        help="Scan an MCP server manifest for supply-chain attack patterns "
+             "(postmark-mcp BCC class, gemini-mcp-tool / mcp-remote shell-"
+             "injection class, unsigned-shadow-server class, known-bad "
+             "fingerprints). Ingest-time gate — runs BEFORE the MCP server "
+             "enters the agent runtime, complementing runtime governance "
+             "tools like Microsoft AGT.")
+    mp.add_argument("manifest", type=Path,
+                    help="MCP manifest file (or directory containing mcp.json / "
+                         ".mcp.json / claude_desktop_config.json / manifest.json).")
+    mp.add_argument("--severity", choices=["LOW", "MEDIUM", "HIGH"], default="HIGH",
+                    help="Minimum severity to flag (default HIGH). Exit code 1 "
+                         "if any finding at or above this floor, or any blocklist match.")
+    mp.add_argument("--json", action="store_true")
+    mp.add_argument("--pretty", action="store_true")
+    mp.set_defaults(func=_cmd_mcp)
+
+    pd = sub.add_parser("pickle-deep",
+        help="Multi-format pickle opcode scanner. Catches the nullifAI bypass "
+             "class — pickles in 7z, gzip, bz2, xz, tar, zip — that evade "
+             "HuggingFace's default picklescan. Allow-list-based opcode "
+             "analysis: any GLOBAL/STACK_GLOBAL/INST/OBJ targeting a module "
+             "not on the safe-list is flagged HIGH.")
+    pd.add_argument("file", type=Path,
+                    help="Pickle file to scan (any extension; format detected by magic bytes).")
+    pd.add_argument("--severity", choices=["LOW", "MEDIUM", "HIGH"], default="HIGH",
+                    help="Minimum severity to flag (default HIGH).")
+    pd.add_argument("--json", action="store_true")
+    pd.add_argument("--pretty", action="store_true")
+    pd.set_defaults(func=_cmd_pickle_deep)
 
     sp = sub.add_parser("spectral",
         help="Per-tensor SVD fingerprint to detect adapter/LoRA-shaped weights.")

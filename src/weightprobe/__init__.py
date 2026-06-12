@@ -40,8 +40,15 @@ from weightprobe.verify import verify, VerifyResult
 from weightprobe.inventory import (
     InventoryReport, FileFinding, scan_inventory, classify_file,
 )
+from weightprobe.mcp import (
+    McpReport, McpFinding, scan_mcp_manifest,
+    classify_tool_definition, canonical_manifest_hash,
+)
+from weightprobe.pickle_deep import (
+    PickleDeepReport, PickleFinding, scan_pickle_deep, detect_format,
+)
 
-__version__ = "0.2.0"
+__version__ = "0.3.0.dev0"
 
 __all__ = [
     "compute_hash",
@@ -52,6 +59,15 @@ __all__ = [
     "classify_file",
     "InventoryReport",
     "FileFinding",
+    "scan_mcp_manifest",
+    "classify_tool_definition",
+    "canonical_manifest_hash",
+    "McpReport",
+    "McpFinding",
+    "scan_pickle_deep",
+    "detect_format",
+    "PickleDeepReport",
+    "PickleFinding",
     "__version__",
 ]
 

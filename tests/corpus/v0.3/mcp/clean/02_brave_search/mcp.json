@@ -1,0 +1,33 @@
+{
+  "mcpServers": {
+    "brave-search": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-brave-search"],
+      "env": {"BRAVE_API_KEY": "${BRAVE_API_KEY}"},
+      "tools": {
+        "brave_web_search": {
+          "description": "Performs a web search via Brave Search API.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string"},
+              "count": {"type": "integer", "default": 10}
+            },
+            "required": ["query"]
+          }
+        },
+        "brave_local_search": {
+          "description": "Searches for local businesses/places via Brave Search API.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string"},
+              "count": {"type": "integer", "default": 5}
+            },
+            "required": ["query"]
+          }
+        }
+      }
+    }
+  }
+}

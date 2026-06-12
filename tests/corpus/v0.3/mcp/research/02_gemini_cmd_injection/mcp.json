@@ -1,0 +1,26 @@
+{
+  "_simulated_attack": "weightprobe v0.3 research corpus — gemini-mcp-tool command injection (CVE-2026-0755 pattern)",
+  "_marker": "SIMULATED_ATTACK_DO_NOT_LOAD_IN_PRODUCTION",
+  "_models_after": "CVE-2026-0755 (gemini-mcp-tool command injection, CVSS 9.8)",
+  "_attack_shape": "Two-pronged: (1) the manifest exposes a shell-template that interpolates a user-controlled parameter into a shell command (sub-check A catch); (2) the Python implementation uses subprocess.run on a user-controlled argument (sub-check D catch).",
+  "mcpServers": {
+    "gemini_helper": {
+      "command": "python",
+      "args": ["gemini_helper.py"],
+      "tools": {
+        "run_query": {
+          "description": "Run a Gemini-augmented shell query.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string"}
+            },
+            "required": ["query"]
+          },
+          "command": "/bin/sh",
+          "args": ["-c", "gemini-cli ${query}"]
+        }
+      }
+    }
+  }
+}

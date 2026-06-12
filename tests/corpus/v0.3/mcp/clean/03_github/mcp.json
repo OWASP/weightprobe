@@ -1,0 +1,47 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"},
+      "tools": {
+        "search_repositories": {
+          "description": "Search public GitHub repositories.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string"},
+              "per_page": {"type": "integer", "default": 30}
+            },
+            "required": ["query"]
+          }
+        },
+        "get_file_contents": {
+          "description": "Retrieve a file's contents from a repository.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string"},
+              "repo": {"type": "string"},
+              "path": {"type": "string"},
+              "branch": {"type": "string", "default": "main"}
+            },
+            "required": ["owner", "repo", "path"]
+          }
+        },
+        "list_issues": {
+          "description": "List repository issues.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "owner": {"type": "string"},
+              "repo": {"type": "string"},
+              "state": {"type": "string", "default": "open"}
+            },
+            "required": ["owner", "repo"]
+          }
+        }
+      }
+    }
+  }
+}

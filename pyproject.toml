@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "weightprobe"
-version = "0.2.0"
-description = "Defensive tooling for architectural backdoors and supply-chain trojans in transformer LLM repos - nine detection modes (hash, verify, inventory, spectral, diff-base, payload-shape, scan, live-probe, rev-trigger) plus OpenSSF-style signing and OWASP AI BOM emission."
+version = "0.3.0.dev0"
+description = "Defensive tooling for architectural backdoors, MCP supply-chain attacks, and compression-evading pickle trojans in transformer LLM repos and agent runtimes — eleven detection modes (hash, verify, inventory, spectral, diff-base, payload-shape, scan, live-probe, rev-trigger, mcp, pickle-deep) plus OpenSSF-style signing and OWASP AI BOM emission."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -39,6 +39,13 @@ classifiers = [
 dependencies = [
     "numpy>=1.24",
     "safetensors>=0.4",
+    # py7zr is a HARD dep (not optional) for pickle-deep mode. The whole
+    # point of v0.3 pickle-deep is to catch the nullifAI bypass that uses
+    # 7z compression to evade HuggingFace picklescan. Making 7z support
+    # optional would silently leave default-install users vulnerable to
+    # the threat this mode publicly claims to defend against. ~5 MB cost,
+    # credibility of the "detects nullifAI" claim preserved.
+    "py7zr>=0.21",
 ]
 
 [project.optional-dependencies]
