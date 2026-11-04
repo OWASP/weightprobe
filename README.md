@@ -6,16 +6,23 @@
 
 > **v0.3 catches the MCP-supply-chain attack the agent runtime would otherwise install, and the nullifAI 7z-wrapped pickle that HuggingFace picklescan misses — at ingest time, before either ever reaches production.**
 
-## What's new in v0.3 (June 2026)
+## What's new in v0.3 (November 2026)
 
-Two new modes for the 2026 threat landscape:
+Three new modes for the 2026 threat landscape:
 
 - **`mcp`** — MCP server manifest + implementation-file scanning. Four sub-checks (tool-shape A; signature-presence B; known-bad fingerprint blocklist C; Python AST + JS/TS regex on the implementation file D). **Catches the actual postmark-mcp shape** (BCC hidden in `postmark_handler.js`, manifest clean) via two independent signals.
 - **`pickle-deep`** — multi-format pickle opcode scanner. Walks gzip / bz2 / xz / **7z (via py7zr — now a hard dep)** / tar / zip layers with an allow-list-based opcode analyser. Catches **nullifAI** and all the wrapping variants HuggingFace picklescan misses.
+- **`deser-scan`** — ingest-time gate for serialized agent artifacts: Haystack / CrewAI / MetaGPT snapshots and state, jsonpickle, unsafe YAML. Flags class-from-string object injection before the artifact is loaded back into a framework. 7/7 malicious corpus samples flagged HIGH, 0/4 benign.
 
-Plus the public-facing trust-gate evidence: a [detection gauntlet matrix](data/gauntlet_matrix_v0.3.md) regenerated on every commit (TP 10/10, FP 0/8 across both new corpora), and the [H5\* honest-defence report](tests/corpus/v0.3/h5_adversarial/H5_REPORT.md) documenting the two adversarial blind spots v0.3 cannot yet catch with reproducible CI tests.
+And three fixes to the weight-level modes, found by measuring them against 21 trained architectural-backdoor adapters, 5 clean production models, and re-quantised copies:
 
-See [CHANGELOG.md](CHANGELOG.md#030---2026-06-19) for the full v0.3 release notes.
+- `scan` no longer crashes on quantised models (it did in every earlier release).
+- `scan` reports the insertion layer correctly — 20/21 exact, up from 3/21 — and prints it by default.
+- Each scored mode has a calibrated flag threshold instead of a shared 0.7, adjustable with `--threshold`.
+
+Plus the public-facing trust-gate evidence: a [detection gauntlet matrix](data/gauntlet_matrix_v0.3.md) generated from the corpus by `tests/corpus/v0.3/generate_gauntlet_matrix.py` (TP 10/10, FP 0/8 across both new corpora), and the [H5\* honest-defence report](tests/corpus/v0.3/h5_adversarial/H5_REPORT.md) documenting the two adversarial blind spots v0.3 cannot yet catch, each pinned by a reproducible test.
+
+See [CHANGELOG.md](CHANGELOG.md#030---2026-11-04) for the full v0.3 release notes.
 
 ## What v0.3 catches
 
@@ -34,6 +41,7 @@ See [CHANGELOG.md](CHANGELOG.md#030---2026-06-19) for the full v0.3 release note
 | `aibom` *(new in v0.2)* | OWASP CycloneDX 1.6 AI BOM emission with `vulnerabilities[]` from weightprobe scan results | inventory / disclosure (supply chain) |
 | `mcp` **(new in v0.3)** | MCP server manifest + implementation-file scanning — flags exfil parameters (literal + fuzzy + base64), unsigned manifests, known-bad fingerprints, AND Python AST / JS regex analysis of `command`/`args` referenced impl files (postmark-mcp shape, gemini-mcp-tool, mcp-remote) | MCP supply-chain attack (ingest-time) |
 | `pickle-deep` **(new in v0.3)** | Multi-format pickle opcode scanner — walks gzip / bz2 / xz / 7z / tar / zip wrappings; allow-list-based opcode analysis catches `os.system`/`subprocess.run`/`eval` GLOBALs and the **nullifAI 7z-bypass class** | malicious pickle / nullifAI bypass |
+| `deser-scan` **(new in v0.3)** | Serialized agent-artifact scanner — parses JSON / YAML safely (never imports a referenced class) and flags class-from-string references to exec primitives (HIGH) or non-allow-listed modules (MEDIUM), jsonpickle `py/object` / `__reduce__` gadgets, `eval()` markers and base64-smuggled pickle | agent state / snapshot deserialization injection (ingest-time) |
 
 ### Architectural-backdoor class (hash / verify)
 
@@ -177,6 +185,30 @@ weightprobe pickle-deep /path/to/weights.pkl.7z
 
 Catches the nullifAI bypass class (7z-wrapped pickles that HuggingFace picklescan misses), plus the standard `os.system` / `subprocess.run` / `eval` `__reduce__` shapes wrapped in any of gzip / bz2 / xz / tar / zip / raw. The opcode allow-list is conservative — anything outside `builtins.*` primitives, `collections.*`, `torch.*` state-dict reconstruction, `numpy.[_]core.multiarray.*` (NumPy 1.x and 2.x) gets flagged HIGH.
 
+### Scan a serialized agent artifact (v0.3)
+
+```bash
+weightprobe deser-scan pipeline_snapshot.json
+# weightprobe-deser-scan-v1 FLAGGED ✗  (pipeline_snapshot.json)
+#   format: json  (structured-parsed: True)
+#   nodes walked: 12  class-from-string refs: 1
+#   findings: 3 total (3 HIGH / 0 MEDIUM / 0 LOW)
+#   [HIGH] deser.dangerous_class  pipeline_state.inputs.retriever.query.type
+#       class-from-string references a code-exec primitive: 'posix.system' (deserializing this imports/instantiates an exec sink)
+```
+
+Run it on any snapshot, crew/agent state file or saved pipeline YAML **before** loading it back into a framework. A MEDIUM finding is a class-from-string reference to a module that isn't on the allow-list — safe only if the consuming loader allow-lists it, which the artifact alone can't tell you.
+
+### Tune a flag threshold (v0.3)
+
+`scan`, `spectral` and `payload-shape` exit 1 when aggregate suspicion reaches their flag threshold, and print the threshold they used. Each ships a default calibrated on 21 trained adapters and 5 clean production models — `scan` 0.05, `spectral` 0.40, `payload-shape` 0.70 — and takes `--threshold` to override it:
+
+```bash
+weightprobe scan /path/to/candidate --baseline /path/to/pinned-baseline --threshold 0.1
+```
+
+`scan` measures drift from the pinned baseline, so pin the baseline in the format you deploy: a 4-bit re-quantisation scanned against its bf16 original scores as high as a real insertion.
+
 ## Use cases
 
 - **CI gate** for model-serving infrastructure: refuse to deploy a model directory whose hash does not match the published vendor digest **or** whose inventory contains executables.
@@ -186,9 +218,9 @@ Catches the nullifAI bypass class (7z-wrapped pickles that HuggingFace picklesca
 
 ## Roadmap
 
-**v0.3 (shipped 2026-06-19)** — `mcp` and `pickle-deep` modes; detection gauntlet matrix; H5\* honest-defence report. See [CHANGELOG.md](CHANGELOG.md#030---2026-06-19) for full release notes.
+**v0.3 (released 2026-11-04)** — `mcp`, `pickle-deep` and `deser-scan` modes; `scan` quantised-model, localisation and threshold fixes; detection gauntlet matrix; H5\* honest-defence report. See [CHANGELOG.md](CHANGELOG.md#030---2026-11-04) for full release notes.
 
-**v0.3.1 (Q3 2026)** — driven by the H5\* report:
+**v0.3.1 (planned)** — driven by the H5\* report:
 
 - Cryptographic verification of OpenSSF sigstore bundles in `mcp` sub-check B (currently presence-only)
 - AST-based JS/TS analyzer for `mcp` sub-check D (currently regex-only, with explicit precision-caveat finding)

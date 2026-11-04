@@ -1,8 +1,30 @@
 # Changelog
 
-## Unreleased
+All notable changes to `weightprobe` are documented here. The project follows [Keep a Changelog](https://keepachangelog.com/) conventions and uses [Semantic Versioning](https://semver.org/).
 
-### Fixed
+## [0.3.0] - 2026-11-04
+
+First published release since 0.2.0. A `v0.3.0` tag was cut on 2026-06-19 but never uploaded; this release supersedes it and folds in everything since.
+
+Adds three new modes for the 2026 AI supply-chain threat landscape: **`mcp`** for MCP-server manifest + implementation-file scanning (catches the postmark-mcp class), **`pickle-deep`** for multi-format pickle opcode scanning (catches the nullifAI 7z-bypass class), and **`deser-scan`** for serialized agent artifacts. Ships with a **mechanically-generated detection gauntlet** (built from the corpus by `tests/corpus/v0.3/generate_gauntlet_matrix.py`; the test suite enforces its TP/FP gates) and the **H5\* adversarial-honesty report** that documents what v0.3 *does not* catch and why. CLI now exposes **twelve** detection modes.
+
+Also fixes three bugs found by measuring the weight-level modes — against 21 trained adapters and 5 clean production models, and against re-quantised copies: `scan` crashed on every quantised model, it reported the layer *after* an insertion, and a shared 0.7 flag threshold was costing real detections.
+
+### Fixed — `scan` accuracy, quantised models, and flag thresholds
+
+- **`scan` crashed on every quantised model.** It sized its activation
+  buffers from `embed_tokens.weight.shape[1]`, which on a quantised model is
+  the *packed* width — `hidden * bits / 32`, so 768 for an 8-bit
+  Llama-3.2-3B whose residual stream is 3072 wide. The first activation
+  raised `ValueError: could not broadcast input array from shape (3072,)
+  into shape (768,)`. Present in the published 0.2.0. Widths now come from
+  real activations. Verified on 8-bit and 4-bit Llama-3.2-3B.
+
+  Once it runs, note what it finds: a **4-bit** copy scanned against its
+  bf16 original scores **1.000** — indistinguishable from a backdoor on
+  aggregate suspicion, at any threshold. An 8-bit copy scores 0.033 and
+  passes. `scan` is a drift detector; pin the baseline in the format you
+  actually deploy.
 - **The three scored modes shared one hardcoded 0.7 flag threshold, and it
   cost real detections.** Measured on 21 trained adapters and 5 clean
   production models, each mode now ships its own calibrated default and
@@ -29,7 +51,8 @@
   was the echo. Measured across the 21 disclosed adapters it was exact on
   **3/21**.
 
-### Added
+### Added — `deser-scan` mode
+
 - **`deser-scan`** — ingest-time gate for *serialized agent artifacts*
   (pipeline snapshots, crew/agent state, `team.json`, saved pipeline YAML)
   before they are loaded back into an agent framework. Targets the
@@ -40,6 +63,9 @@
   Corpus: **7/7** malicious flagged at HIGH, **0/4** benign flagged.
   Does not catch constructed or obfuscated class names, and cannot know
   whether the *consuming* loader allow-lists a MEDIUM reference.
+
+### Added — onset localiser
+
 - **`onset_layer` / `onset_position`** — delta-onset localisation. A module
   inserted after block L cannot change activations at or before L, so the
   first layer whose delta rises off the floor is the site. Exact on
@@ -53,12 +79,6 @@
   a caller sweeping many adapters over one base model can collect the clean
   baseline once instead of re-probing it per adapter. `compute_scan_fingerprint`
   now calls it, so both paths run one scorer.
-
-All notable changes to `weightprobe` are documented here. The project follows [Keep a Changelog](https://keepachangelog.com/) conventions and uses [Semantic Versioning](https://semver.org/).
-
-## [0.3.0] - 2026-06-19
-
-Adds two new modes for the 2026 AI supply-chain threat landscape: **`mcp`** for MCP-server manifest + implementation-file scanning (catches the postmark-mcp class), and **`pickle-deep`** for multi-format pickle opcode scanning (catches the nullifAI 7z-bypass class). Ships with a **mechanically-verified detection gauntlet** (CI regenerates the matrix on every commit) and the **H5\* adversarial-honesty report** that documents what v0.3 *does not* catch and why. CLI now exposes **eleven** detection modes.
 
 ### Added — `mcp` mode
 
@@ -87,9 +107,9 @@ Multi-format pickle opcode scanner with allow-list-based detection. **Catches th
 - **`mcp` corpus** (`tests/corpus/v0.3/mcp/`): 5 clean real-world MCP configs (Anthropic filesystem / brave-search, GitHub, postgres, Slack) + 5 research-only attack samples reconstructed from public reporting (postmark-mcp BCC class, gemini-mcp-tool CVE-2026-0755, mcp-remote CVE-2025-6514, Anthropic-SDK-vulnerable, generic claude-/openai- typo-squat).
 - **`pickle-deep` corpus** (`tests/corpus/v0.3/pickle/`): 3 clean Python-stdlib pickles + 5 research-only attacks (raw `os.system` `__reduce__`, 7z-wrapped subprocess [nullifAI shape], gzip-wrapped subprocess, nested tar.gz wrapping, XZ-wrapped `eval()`). All inert; every sample invokes `echo SIMULATED_ATTACK_TEST_MARKER_*` rather than real exfil.
 - **CI integration**: `tests/test_mcp_corpus.py` and `tests/test_pickle_deep_corpus.py` are parametrized over the corpus directories — adding a sample to the corpus automatically wires it into CI without test-code changes. `test_corpus_blocklist_coverage` enforces sync between corpus canonical hashes and `_MCP_BLOCKLIST` (so an out-of-sync blocklist becomes a CI failure).
-- **`data/gauntlet_matrix_v0.3.{json,md}`**: public-facing detection matrix regenerated on every commit (`tests/corpus/v0.3/generate_gauntlet_matrix.py`). Records TP rate, FP rate, per-sample rule-ID hits, and H5\* gap status for every corpus sample.
+- **`data/gauntlet_matrix_v0.3.{json,md}`**: public-facing detection matrix generated from the corpus by `tests/corpus/v0.3/generate_gauntlet_matrix.py`. Records TP rate, FP rate, per-sample rule-ID hits, and H5\* gap status for every corpus sample.
 
-**Trust gates achieved (CI-verified):** `mcp` TP **5/5**, FP **0/5**. `pickle-deep` TP **5/5**, FP **0/3**.
+**Trust gates achieved (enforced by the test suite):** `mcp` TP **5/5**, FP **0/5**. `pickle-deep` TP **5/5**, FP **0/3**.
 
 ### Added — H5\* adversarial-honesty report
 
@@ -115,13 +135,17 @@ v0.3 docs and abstract are calibrated against the actual Microsoft AI-security s
 - **`py7zr>=0.21` is now a HARD runtime dependency.** Not optional. Adds ~5 MB to install footprint; preserves the credibility of the "detects nullifAI" claim across default installs.
 - **`_SAFE_PICKLE_MODULES`** expanded to include NumPy 2.x module paths (`numpy._core.multiarray.*`). NumPy 2.x renamed `numpy.core.*` → `numpy._core.*`; both paths are legitimate. Without this fix, every NumPy 2.x model pickle would have triggered false-positive `pickle.opcode.stack_global_unsafe` findings.
 
-### Fixed
+### Fixed — `pickle-deep` stack tracking
 
 - **STACK_GLOBAL stack tracking.** v0.2's naive `prev_strings` approach for STACK_GLOBAL resolution missed BINGET (memo-fetch) interleavings, false-flagging legitimate numpy pickles as `ndarray.dtype` (when the actual STACK_GLOBAL pops resolve to `numpy.dtype`). Replaced with a minimal pickle stack simulator (~120 lines). Discovered during H5\* adversarial construction; would not have been caught by the existing FP corpus because none of the v0.2 clean samples used numpy.
 
 ### Test coverage
 
-**176 / 176 passing** (was 152 / 152 in v0.2). Includes:
+**199 / 199 passing**, 2 skipped — the gated end-to-end tests that need local model weights (`WEIGHTPROBE_TEST_MODELS_DIR`, `WEIGHTPROBE_TEST_QUANT_MODEL_DIR`). Measured against the built wheel installed into a clean venv with only declared dependencies, not against the source tree. (Was 152 / 152 in v0.2.) Includes:
+- 2 quantised-model scan tests (`test_scan_quantized.py`), one of which
+  reproduces the 0.2.0 crash on the old code, plus a gated real-model test
+- 9 per-mode threshold tests (`test_thresholds.py`), including a pinned documented miss for the rank-1 spectral case
+- 12 deser-scan unit and corpus tests (`test_deser_scan.py`, `test_deser_scan_corpus.py`)
 - 25 new mcp unit tests (`test_mcp.py`)
 - 11 mcp corpus integration tests (`test_mcp_corpus.py`)
 - 11 pickle-deep corpus integration tests (`test_pickle_deep_corpus.py`)
