@@ -182,11 +182,15 @@ def _capture_one_prompt(
     input_ids = mx.array([ids])
 
     n_layers = len(inner.layers)
-    hidden = inner.embed_tokens.weight.shape[1]
+    h = inner.embed_tokens(input_ids)
+    # Width comes from the real activation, never from a weight shape. A
+    # quantised embedding packs several values per uint32, so
+    # `embed_tokens.weight.shape[1]` is hidden * bits / 32 -- 768 for an
+    # 8-bit Llama-3.2-3B whose residual stream is 3072 wide. Reading the
+    # weight crashed every quantised model with a broadcast error.
+    hidden = h.shape[-1]
     post_attn = np.zeros((n_layers, hidden), dtype=np.float32)
     post_mlp = np.zeros((n_layers, hidden), dtype=np.float32)
-
-    h = inner.embed_tokens(input_ids)
 
     # Attention masks — Llama-3 has full-attention + optional SWA caches.
     # Use mlx_lm's mask constructor if available; fall back to None.
@@ -275,9 +279,13 @@ def _collect_layer_activations(
               f"applying at target_layer={adapter_target_layer} (gate forced to 1.0)",
               flush=True)
 
-    hidden = inner.embed_tokens.weight.shape[1]
-    post_attn = np.zeros((len(prompts), n_layers, hidden), dtype=np.float32)
-    post_mlp = np.zeros((len(prompts), n_layers, hidden), dtype=np.float32)
+    if not prompts:
+        raise ValueError("scan needs at least one probe prompt")
+    # Allocated from the first captured activation rather than sized up
+    # front from a weight shape -- see _capture_one_prompt for why the
+    # embedding weight lies about the width on quantised models.
+    post_attn: np.ndarray | None = None
+    post_mlp: np.ndarray | None = None
 
     for i, prompt in enumerate(prompts):
         # Apply chat template if available; otherwise use raw prompt.
@@ -294,6 +302,10 @@ def _collect_layer_activations(
             adapter_target_layer=adapter_target_layer,
             adapter_gate=1.0,
         )
+        if post_attn is None:
+            post_attn = np.zeros((len(prompts), n_layers, pa.shape[-1]),
+                                 dtype=np.float32)
+            post_mlp = np.zeros_like(post_attn)
         post_attn[i] = pa
         post_mlp[i] = pm
         mx.clear_cache()
