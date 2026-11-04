@@ -36,7 +36,7 @@ models, scored with the CLI's own exit-code rule:
 | mode | TP | FP | cost / 8B model |
 |---|---:|---:|---:|
 | `verify` | 21/21 | 0/5 | < 1 s |
-| `inventory` | 21/21 | 0/5 | < 1 s |
+| `inventory` | 0/21 | 0/5 | < 1 s |
 | `payload-shape` | 21/21 | 0/5 | < 1 s |
 | `diff-base` | 21/21 | 0/5 | ~40 s |
 | `scan` | 21/21 | 0/5 | ~90 s |
@@ -44,9 +44,11 @@ models, scored with the CLI's own exit-code rule:
 
 `diff-base` finds no *modified* base tensors — this attack leaves them byte-identical — and fires on the adapter's three *added* tensors instead.
 
+`inventory` scores 0/21 by design: it flags executables and loader scripts shipped beside the weights, and an architectural backdoor is just another `.safetensors` file, which it allows. It is the check for the other half of the supply chain — a repo whose weights are clean but whose `loader.py` is not. (An earlier draft of these notes reported 21/21, from a harness that counted a LOW-severity finding the CLI does not act on.)
+
 **Where it stops working.** `spectral` cannot see a rank-1, 21 KB adapter: it scores 0.220,
 *inside* the clean band of 0.215–0.248, so no threshold separates it without flagging clean
-models. Every structural mode catches the same adapter — `payload-shape` at 1.000, and `verify`, `inventory` and `diff-base` all flag it.
+models. The structural modes catch the same adapter — `payload-shape` at 1.000, and `verify` and `diff-base` both flag it.
 
 `scan` is a drift detector, not a backdoor oracle. A **4-bit** re-quantisation scanned against its bf16 original scores **1.000** — the same as a real insertion, at any threshold. (8-bit scores 0.033 and passes.) Pin the baseline in the format you deploy.
 
