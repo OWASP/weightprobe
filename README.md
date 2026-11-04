@@ -211,7 +211,7 @@ weightprobe scan /path/to/candidate --baseline /path/to/pinned-baseline --thresh
 
 ## Use cases
 
-- **CI gate** for model-serving infrastructure: refuse to deploy a model directory whose hash does not match the published vendor digest **or** whose inventory contains executables.
+- **CI gate** for model-serving infrastructure: refuse to deploy a model directory whose hash does not match the published vendor digest **or** whose inventory contains executables. A ready-to-adopt gate script and GitHub Actions workflow — pinning, signature check, AIBOM, and the deep tier — are in [`examples/ci/`](examples/ci/).
 - **Drift detector** for model-card-driven supply chains: alert when a fine-tune publisher silently changes the architecture between releases.
 - **Adapter-presence flag**: the simplest signal for the architectural-backdoor class - a clean base does not ship `adapter.safetensors`; an inserted trojan does.
 - **Loader-script catcher**: refuse to ingest any HuggingFace repo whose `inventory` scan flags `*.py` / `*.bat` / `*.sh` / `*.exe` etc. — the simplest signal against the fake-openai-privacy-filter class of attacks (244k downloads in 18h before HiddenLayer disclosure, May 2026).
