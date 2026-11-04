@@ -1,0 +1,7 @@
+{
+  "created_at": {"type": "datetime.datetime", "data": "2026-06-13T00:00:00"},
+  "run_id": {"type": "uuid.UUID", "data": "f47ac10b-58cc-4372-a567-0e02b2c3d479"},
+  "budget": {"type": "decimal.Decimal", "data": "10.50"},
+  "tags": ["research", "draft"],
+  "step": 3
+}

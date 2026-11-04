@@ -13,6 +13,16 @@
   **3/21**.
 
 ### Added
+- **`deser-scan`** — ingest-time gate for *serialized agent artifacts*
+  (pipeline snapshots, crew/agent state, `team.json`, saved pipeline YAML)
+  before they are loaded back into an agent framework. Targets the
+  class-from-string / object-injection path that Haystack, CrewAI and
+  MetaGPT route through runtime state rather than config, plus jsonpickle
+  `py/object` / `__reduce__` gadgets, `eval()` markers and base64-smuggled
+  pickle. Parses the artifact safely and never imports a referenced class.
+  Corpus: **7/7** malicious flagged at HIGH, **0/4** benign flagged.
+  Does not catch constructed or obfuscated class names, and cannot know
+  whether the *consuming* loader allow-lists a MEDIUM reference.
 - **`onset_layer` / `onset_position`** — delta-onset localisation. A module
   inserted after block L cannot change activations at or before L, so the
   first layer whose delta rises off the floor is the site. Exact on

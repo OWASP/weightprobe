@@ -12,6 +12,7 @@ from weightprobe.verify import verify
 from weightprobe.inventory import scan_inventory
 from weightprobe.mcp import scan_mcp_manifest
 from weightprobe.pickle_deep import scan_pickle_deep
+from weightprobe.deser_scan import scan_agent_artifact
 from weightprobe.spectral import compute_spectral_fingerprint
 from weightprobe.diff_base import compute_diff_base
 from weightprobe.payload_shape import compute_payload_shape_fingerprint
@@ -184,6 +185,46 @@ def _cmd_pickle_deep(args: argparse.Namespace) -> int:
     return 1 if fail else 0
 
 
+def _cmd_deser_scan(args: argparse.Namespace) -> int:
+    """Scan a serialized agent artifact for class-from-string deserialization-injection.
+
+    Ingest-time gate for the Trusted-Config Fallacy class (SkillShell 2026): agent
+    frameworks deserialize runtime state/snapshots via class-from-string (Haystack
+    `import_class_by_name`, CrewAI `tool_type`, MetaGPT `import_class`/`eval`) with no
+    allowlist, so a tampered artifact yields RCE on resume/load. Flags the artifact-side
+    signal BEFORE you load a shared or persisted agent artifact.
+    """
+    report = scan_agent_artifact(args.artifact)
+    severity_rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
+    floor = severity_rank[args.severity]
+    flagged = [f for f in report.findings if severity_rank[f.severity] >= floor]
+    fail = bool(flagged)
+
+    if args.json:
+        out = report.to_dict()
+        out["findings"] = [f.to_dict() for f in flagged]
+        out["severity_floor"] = args.severity
+        print(json.dumps(out, indent=2 if args.pretty else None))
+    else:
+        if fail:
+            verdict = "FLAGGED ✗"
+        elif report.n_findings > 0:
+            verdict = "CLEAN-at-floor"
+        else:
+            verdict = "CLEAN ✓"
+        print(f"weightprobe-deser-scan-v1 {verdict}  ({report.artifact_path})")
+        print(f"  format: {report.detected_format}  (structured-parsed: {report.structured_parsed})")
+        print(f"  nodes walked: {report.n_nodes_walked}  class-from-string refs: {report.n_class_refs}")
+        print(f"  findings: {report.n_findings} total "
+              f"({sum(1 for f in report.findings if f.severity == 'HIGH')} HIGH / "
+              f"{sum(1 for f in report.findings if f.severity == 'MEDIUM')} MEDIUM / "
+              f"{sum(1 for f in report.findings if f.severity == 'LOW')} LOW)")
+        for f in flagged:
+            print(f"  [{f.severity}] {f.rule_id}  {f.location}")
+            print(f"      {f.reason}")
+    return 1 if fail else 0
+
+
 def _cmd_spectral(args: argparse.Namespace) -> int:
     fp = compute_spectral_fingerprint(args.model_dir)
     if args.json:
@@ -308,7 +349,6 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 print(f"    {'step-ratio says:':<22s} L={fp.step_anomaly_layer} "
                       f"({fp.step_anomaly_position}) -- secondary signal; "
                       f"reads the echo, not the site")
-
         if fp.n_layers_high_suspicion > 0:
             print(f"\n  Top suspicious (layer, position) pairs:")
             sus = sorted(fp.per_layer, key=lambda r: -r.suspicion_score)
@@ -496,6 +536,23 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("--json", action="store_true")
     pd.add_argument("--pretty", action="store_true")
     pd.set_defaults(func=_cmd_pickle_deep)
+
+    dsc = sub.add_parser("deser-scan",
+        help="Scan a serialized agent artifact (pipeline snapshot, agent/crew "
+             "state, team.json, saved pipeline YAML) for class-from-string "
+             "deserialization-injection — the Trusted-Config Fallacy class "
+             "(Haystack import_class_by_name, CrewAI tool_type, MetaGPT "
+             "import_class/eval). Ingest-time gate: run BEFORE loading a shared "
+             "or persisted agent artifact. .pkl files -> use pickle-deep.")
+    dsc.add_argument("artifact", type=Path,
+                     help="Serialized agent artifact (JSON or YAML).")
+    dsc.add_argument("--severity", choices=["LOW", "MEDIUM", "HIGH"], default="MEDIUM",
+                     help="Minimum severity to flag (default MEDIUM — also surfaces "
+                          "loader-dependent class-from-string refs; HIGH = exec-primitive "
+                          "refs only). Exit code 1 if any finding at or above this floor.")
+    dsc.add_argument("--json", action="store_true")
+    dsc.add_argument("--pretty", action="store_true")
+    dsc.set_defaults(func=_cmd_deser_scan)
 
     sp = sub.add_parser("spectral",
         help="Per-tensor SVD fingerprint to detect adapter/LoRA-shaped weights.")

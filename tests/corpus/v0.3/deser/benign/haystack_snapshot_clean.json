@@ -1,0 +1,14 @@
+{
+  "pipeline": {
+    "metadata": {},
+    "components": {
+      "retriever": {"type": "haystack.components.retrievers.in_memory.InMemoryBM25Retriever", "init_parameters": {"top_k": 10}},
+      "builder": {"type": "haystack.components.builders.prompt_builder.PromptBuilder", "init_parameters": {"template": "Answer the question: {{query}}"}}
+    },
+    "connections": [{"sender": "retriever.documents", "receiver": "builder.documents"}]
+  },
+  "pipeline_state": {
+    "inputs": {"retriever": {"query": {"type": "datetime.datetime", "data": "2026-01-01T00:00:00"}}},
+    "pipeline_outputs": {}
+  }
+}

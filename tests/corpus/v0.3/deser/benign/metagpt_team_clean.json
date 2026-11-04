@@ -1,0 +1,10 @@
+{
+  "env": {
+    "roles": {
+      "writer": {"class": "ProductManager", "module": "metagpt.roles.product_manager", "value": {}}
+    }
+  },
+  "history": [
+    {"instruct_content": {"class": "WritePRD", "module": "metagpt.actions.write_prd", "value": {}}}
+  ]
+}
