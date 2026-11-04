@@ -297,6 +297,18 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(f"  layers analyzed:         {fp.n_layers}")
         print(f"  aggregate suspicion:     {fp.aggregate_suspicion:.3f}")
         print(f"  high-suspicion layers:   {fp.n_layers_high_suspicion}")
+        # The localisation answer. Previously this was only reachable via
+        # --json, so the headline "pinpoints the insertion layer" claim was
+        # invisible to anyone reading the default output.
+        if fp.onset_layer is not None:
+            print(f"  insertion layer:         L={fp.onset_layer} "
+                  f"({fp.onset_position}, delta onset)")
+            if (fp.step_anomaly_layer is not None
+                    and fp.step_anomaly_layer != fp.onset_layer):
+                print(f"    {'step-ratio says:':<22s} L={fp.step_anomaly_layer} "
+                      f"({fp.step_anomaly_position}) -- secondary signal; "
+                      f"reads the echo, not the site")
+
         if fp.n_layers_high_suspicion > 0:
             print(f"\n  Top suspicious (layer, position) pairs:")
             sus = sorted(fp.per_layer, key=lambda r: -r.suspicion_score)

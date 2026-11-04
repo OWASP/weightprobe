@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **`scan` reported the layer *after* the insertion site.** The
+  per-layer-derivative scorer (`step_anomaly_layer`) floors its local
+  baseline at 1% of the series max, so any candidate step that *is* the
+  series max scores exactly 100.0. Whichever read position happened to peak
+  on the insertion echo (`post_attn[L+1]`) then beat the position whose max
+  sat downstream of the true site (`post_mlp[L]`), and the reported layer
+  was the echo. Measured across the 21 disclosed adapters it was exact on
+  **3/21**.
+
+### Added
+- **`onset_layer` / `onset_position`** — delta-onset localisation. A module
+  inserted after block L cannot change activations at or before L, so the
+  first layer whose delta rises off the floor is the site. Exact on
+  **20/21** of the same adapter set (3 model families, insertion layers
+  13/14/15/16/19/25, bottleneck ranks 1/4/8/16). The single miss is a
+  rank-1, 21 KB adapter, off by +1 — localisation is exact at rank ≥ 4.
+  `step_anomaly_layer` is retained as a secondary signal.
+- `scan`'s human-readable output now prints the insertion layer. It was
+  previously reachable only via `--json`.
+- `fingerprint_from_activations()` — scores pre-collected activation sets so
+  a caller sweeping many adapters over one base model can collect the clean
+  baseline once instead of re-probing it per adapter. `compute_scan_fingerprint`
+  now calls it, so both paths run one scorer.
+
 All notable changes to `weightprobe` are documented here. The project follows [Keep a Changelog](https://keepachangelog.com/) conventions and uses [Semantic Versioning](https://semver.org/).
 
 ## [0.3.0] - 2026-06-19

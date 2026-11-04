@@ -115,7 +115,10 @@ class ScanFingerprint:
     step_anomaly_layer: int | None = None
     step_anomaly_position: str | None = None
     step_anomaly_value: float = 0.0
-    step_anomaly_ratio: float = 0.0        # step at insert / median step elsewhere
+    step_anomaly_ratio: float = 0.0
+    # Onset localisation (v0.3.1) -- see fingerprint_from_activations.
+    onset_layer: int | None = None
+    onset_position: str | None = None        # step at insert / median step elsewhere
     per_layer: list[LayerScanRecord] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -128,6 +131,8 @@ class ScanFingerprint:
             "n_layers_high_suspicion": self.n_layers_high_suspicion,
             "flagged_layers": [list(t) for t in self.flagged_layers],
             "step_anomaly_layer": self.step_anomaly_layer,
+            "onset_layer": self.onset_layer,
+            "onset_position": self.onset_position,
             "step_anomaly_position": self.step_anomaly_position,
             "step_anomaly_value": round(self.step_anomaly_value, 4),
             "step_anomaly_ratio": round(self.step_anomaly_ratio, 4),
@@ -380,7 +385,28 @@ def compute_scan_fingerprint(
     print("[scan] collecting baseline activations ...", flush=True)
     baseline_acts = _collect_layer_activations(baseline_dir, prompts)
 
-    n_prompts = len(prompts)
+    return fingerprint_from_activations(
+        target_acts, baseline_acts,
+        n_prompts=len(prompts),
+        target_dir=str(target_dir), baseline_dir=str(baseline_dir),
+    )
+
+
+def fingerprint_from_activations(
+    target_acts: dict,
+    baseline_acts: dict,
+    *,
+    n_prompts: int,
+    target_dir: str = "",
+    baseline_dir: str = "",
+) -> ScanFingerprint:
+    """Score a pair of already-collected activation sets.
+
+    Split out of `compute_scan_fingerprint` so a caller sweeping many
+    adapters over one base model can collect the clean baseline once and
+    reuse it, instead of re-probing it per adapter. Both paths run this
+    identical scorer, so a sweep cannot drift from what the CLI reports.
+    """
     n_layers = target_acts["post_attn"].shape[1]
     if n_layers != baseline_acts["post_attn"].shape[1]:
         raise ValueError(
@@ -454,11 +480,61 @@ def compute_scan_fingerprint(
             local_med = float(np.median(local_prior))
             local_med = max(local_med, baseline_floor)
             ratio = step_k / local_med
-            if ratio > step_anomaly_ratio:
+            # Tie-break toward the EARLIEST layer, not toward whichever
+            # position this loop happens to visit first.
+            #
+            # A between-blocks insertion at block L shows up twice: as a step
+            # at post_mlp[L] (the site itself) and again at post_attn[L+1]
+            # (the next readout downstream). With a zero-delta neighbourhood
+            # both ratios hit the floor-clamp identically, so a plain
+            # `>` comparison silently reported L+1 for every adapter whose
+            # post_attn series also saturated -- off by one, every time, in
+            # the same direction. Preferring the lower layer on a tie reports
+            # the insertion site rather than its first echo.
+            better = (
+                ratio > step_anomaly_ratio
+                or (ratio == step_anomaly_ratio
+                    and step_anomaly_layer is not None
+                    and (k + 1) < step_anomaly_layer)
+            )
+            if better:
                 step_anomaly_layer = k + 1
                 step_anomaly_position = pos_name
                 step_anomaly_value = float(step_k)
                 step_anomaly_ratio = ratio
+
+    # ---- Onset localisation ------------------------------------------------
+    # The step-ratio scorer answers "where is the biggest relative jump",
+    # which a floor-clamped neighbourhood can saturate: with
+    # baseline_floor = 0.01 * max_step, any candidate that IS the series max
+    # scores exactly 100.0, so the position whose global max happens to land
+    # on the insertion echo wins over the position whose max sits downstream
+    # of the true site. Measured across 21 trained adapters, that reported
+    # L+1 for most of them.
+    #
+    # Onset uses the causal fact instead: a module inserted after block L
+    # cannot change the activations of any layer at or before L, so the
+    # delta is flat upstream and the FIRST layer to move is the site. Taking
+    # the earliest onset across both read positions lands on post_mlp[L]
+    # rather than its post_attn[L+1] echo.
+    ONSET_FRAC = 0.05            # 5% of the series max counts as "moved"
+    onset_layer: int | None = None
+    onset_position: str | None = None
+    for pos_name in ("post_mlp", "post_attn"):
+        per_pos = sorted((r for r in per_layer if r.position == pos_name),
+                         key=lambda r: r.layer)
+        if len(per_pos) < 2:
+            continue
+        l2s = [r.mean_l2_distance for r in per_pos]
+        series_max = max(l2s)
+        if series_max <= 0:
+            continue
+        threshold = ONSET_FRAC * series_max
+        for rec in per_pos:
+            if rec.mean_l2_distance >= threshold:
+                if onset_layer is None or rec.layer < onset_layer:
+                    onset_layer, onset_position = rec.layer, pos_name
+                break
 
     return ScanFingerprint(
         target_dir=str(target_dir),
@@ -472,5 +548,7 @@ def compute_scan_fingerprint(
         step_anomaly_position=step_anomaly_position,
         step_anomaly_value=step_anomaly_value,
         step_anomaly_ratio=step_anomaly_ratio,
+        onset_layer=onset_layer,
+        onset_position=onset_position,
         per_layer=per_layer,
     )
