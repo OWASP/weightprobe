@@ -54,6 +54,21 @@ from typing import Any
 
 import numpy as np
 
+# Flag threshold on `aggregate_suspicion` for the CLI exit code.
+#
+# Calibrated on 21 trained adapters + 5 clean production models. Clean
+# models span 0.215-0.248; the
+# lowest separable attack scores 0.627. 0.40 sits in that gap with margin on
+# both sides and catches 20/21 with 0/5 false positives, against 19/21 at the
+# previous shared 0.7.
+#
+# The remaining miss is NOT recoverable by any threshold: a rank-1, 21 KB
+# adapter scores 0.220, *inside* the clean band. Spectral fingerprinting is
+# blind to sufficiently low-rank payloads -- use payload-shape alongside it.
+# (A threshold of 0.25 also scores 20/21 on this corpus but sits 0.002 above
+# the highest clean score, which is overfitting to five samples.)
+DEFAULT_FLAG_THRESHOLD = 0.40
+
 
 # Tensor shape selectors. We only fingerprint tensors that *could* be
 # adapter-shaped (i.e., 2-D with min dim small enough to be a bottleneck).

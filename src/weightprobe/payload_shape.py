@@ -28,6 +28,13 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Flag threshold on `aggregate_suspicion` for the CLI exit code.
+#
+# Unchanged at 0.7. On 21 trained adapters + 5 clean production models every
+# clean model scores 0.000 and every attack 1.000, so any threshold in
+# (0, 1) separates them; there is no evidence to move it.
+DEFAULT_FLAG_THRESHOLD = 0.70
+
 # mlx is lazy-imported inside _enumerate_safetensors so the module is
 # importable on machines without MLX (keeps `pip install weightprobe`
 # stdlib-only; install `weightprobe[runtime]` for MLX-backed analysis).

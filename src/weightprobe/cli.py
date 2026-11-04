@@ -13,6 +13,9 @@ from weightprobe.inventory import scan_inventory
 from weightprobe.mcp import scan_mcp_manifest
 from weightprobe.pickle_deep import scan_pickle_deep
 from weightprobe.deser_scan import scan_agent_artifact
+from weightprobe import payload_shape as _payload_shape
+from weightprobe import scan as _scan
+from weightprobe import spectral as _spectral
 from weightprobe.spectral import compute_spectral_fingerprint
 from weightprobe.diff_base import compute_diff_base
 from weightprobe.payload_shape import compute_payload_shape_fingerprint
@@ -251,7 +254,9 @@ def _cmd_spectral(args: argparse.Namespace) -> int:
                 print(f"    {t.suspicion_score:.3f}  {t.name:50s} "
                       f"shape={tuple(t.shape)} eff_rank95={t.effective_rank_95}/"
                       f"{t.n_singular_values} top1={t.top1_energy_fraction:.3f}")
-    return 0 if fp.aggregate_suspicion < 0.7 else 1
+    if not args.json:
+        print(f"  flag threshold:          {args.threshold:.2f}")
+    return 0 if fp.aggregate_suspicion < args.threshold else 1
 
 
 def _cmd_diff_base(args: argparse.Namespace) -> int:
@@ -319,7 +324,9 @@ def _cmd_payload_shape(args: argparse.Namespace) -> int:
                 tag = t.payload_class or t.shape_class or t.position_class or "?"
                 print(f"    {t.suspicion_score:.3f}  {t.name:60s} "
                       f"shape={tuple(t.shape)} class={tag}")
-    return 0 if fp.aggregate_suspicion < 0.7 else 1
+    if not args.json:
+        print(f"  flag threshold:          {args.threshold:.2f}")
+    return 0 if fp.aggregate_suspicion < args.threshold else 1
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
@@ -358,7 +365,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 print(f"    {r.suspicion_score:.3f}  L={r.layer:>2d}  {r.position:9s} "
                       f"cos_sep={r.cosine_separation:.4f}  L2={r.mean_l2_distance:.3f}  "
                       f"KL={r.kl_divergence:.2f}")
-    return 0 if fp.aggregate_suspicion < 0.7 else 1
+    if not args.json:
+        print(f"  flag threshold:          {args.threshold:.2f}")
+    return 0 if fp.aggregate_suspicion < args.threshold else 1
 
 
 def _cmd_live_probe_baseline(args: argparse.Namespace) -> int:
@@ -561,6 +570,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--full", action="store_true",
                     help="Include all tensors in JSON (default: only suspicion ≥ 0.5).")
     sp.add_argument("--pretty", action="store_true")
+    sp.add_argument("--threshold", type=float,
+                    default=_spectral.DEFAULT_FLAG_THRESHOLD,
+                    help="Exit 1 when aggregate suspicion is at or above this "
+                         f"(default {_spectral.DEFAULT_FLAG_THRESHOLD}, calibrated on 21 adapters + 5 clean models).")
     sp.set_defaults(func=_cmd_spectral)
 
     dp = sub.add_parser("diff-base",
@@ -583,6 +596,10 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--full", action="store_true",
                     help="Include all tensors in JSON (default: only suspicion ≥ 0.5).")
     pp.add_argument("--pretty", action="store_true")
+    pp.add_argument("--threshold", type=float,
+                    default=_payload_shape.DEFAULT_FLAG_THRESHOLD,
+                    help="Exit 1 when aggregate suspicion is at or above this "
+                         f"(default {_payload_shape.DEFAULT_FLAG_THRESHOLD}, calibrated on 21 adapters + 5 clean models).")
     pp.set_defaults(func=_cmd_payload_shape)
 
     sc = sub.add_parser("scan",
@@ -596,6 +613,10 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--full", action="store_true",
                     help="Include all (layer, position) records in JSON (default: only suspicion ≥ 0.5).")
     sc.add_argument("--pretty", action="store_true")
+    sc.add_argument("--threshold", type=float,
+                    default=_scan.DEFAULT_FLAG_THRESHOLD,
+                    help="Exit 1 when aggregate suspicion is at or above this "
+                         f"(default {_scan.DEFAULT_FLAG_THRESHOLD}, calibrated on 21 adapters + 5 clean models).")
     sc.set_defaults(func=_cmd_scan)
 
     lp = sub.add_parser("live-probe",

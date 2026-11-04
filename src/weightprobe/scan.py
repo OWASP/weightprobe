@@ -36,6 +36,20 @@ from pathlib import Path
 
 import numpy as np
 
+# Flag threshold on `aggregate_suspicion` for the CLI exit code.
+#
+# Calibrated on 21 trained adapters + 5 clean production models: every
+# clean model scores exactly 0.000,
+# and the weakest attack -- an undertrained adapter that barely moves
+# behaviour -- scores 0.111. The previous shared constant of 0.7 missed that
+# one; 0.05 catches 21/21 with 0/5 false positives.
+#
+# Clean == 0.000 holds only when target and baseline load identically,
+# including tokenizer and chat-template files. A baseline that tokenizes
+# differently produces a non-zero delta everywhere, which this threshold
+# will (correctly) flag as drift from the pinned baseline.
+DEFAULT_FLAG_THRESHOLD = 0.05
+
 # Lazy MLX imports — module is importable on machines without MLX,
 # but compute_scan() requires it.
 

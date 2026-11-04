@@ -3,6 +3,23 @@
 ## Unreleased
 
 ### Fixed
+- **The three scored modes shared one hardcoded 0.7 flag threshold, and it
+  cost real detections.** Measured on 21 trained adapters and 5 clean
+  production models, each mode now ships its own calibrated default and
+  accepts `--threshold` to override it:
+
+  | mode | was | now | clean band | result |
+  |---|---|---|---|---|
+  | `scan` | 0.7 → 20/21 | **0.05** | 0.000 | **21/21**, 0/5 FP |
+  | `spectral` | 0.7 → 19/21 | **0.40** | 0.215–0.248 | **20/21**, 0/5 FP |
+  | `payload-shape` | 0.7 → 21/21 | 0.70 | 0.000 | 21/21, 0/5 FP — unchanged |
+
+  `spectral`'s remaining miss is not recoverable by any threshold: a rank-1,
+  21 KB adapter scores 0.220, *inside* the clean band. Spectral
+  fingerprinting is blind to sufficiently low-rank payloads; `payload-shape`
+  catches the same adapter at 1.000. The human-readable output of all three
+  modes now prints the threshold it decided against, so a CI log shows the
+  rule as well as the verdict.
 - **`scan` reported the layer *after* the insertion site.** The
   per-layer-derivative scorer (`step_anomaly_layer`) floors its local
   baseline at 1% of the series max, so any candidate step that *is* the
