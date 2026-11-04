@@ -1,6 +1,6 @@
 """Integration tests against the v0.3 mcp calibration corpus.
 
-These tests enforce the spec §3.4 trust gates as part of CI:
+These tests enforce the spec §3.4 trust gates as part of the test suite:
   - TP rate ≥ 4/5 (95%) on attack samples
   - FP rate = 0/5 on clean samples
 

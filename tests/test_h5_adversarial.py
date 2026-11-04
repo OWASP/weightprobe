@@ -2,7 +2,7 @@
 
 These tests verify that the v0.3 modes DO NOT catch the documented
 adversarial samples. This is the inverse of TP testing — we are
-documenting our blind spots in CI so that:
+documenting our blind spots in the test suite so that:
 
   (a) The H5_REPORT.md claims are mechanically verified at every release.
   (b) Any future improvement that closes a blind spot causes its

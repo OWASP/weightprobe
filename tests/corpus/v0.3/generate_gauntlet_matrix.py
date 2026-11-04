@@ -8,8 +8,10 @@ public-facing matrix (JSON + Markdown) summarising:
   - H5* adversarial gaps
 
 This is the public artifact referenced by the Arsenal abstract and
-README. CI runs the corpus integration tests every commit; this
-script crystallises the result into a publishable matrix.
+README. The corpus integration tests in the suite enforce the trust
+gates; this script crystallises the result into a publishable matrix.
+Nothing runs it automatically -- regenerate it by hand after changing a
+mode or the corpus.
 
 Output:
   data/gauntlet_matrix_v0.3.json
@@ -163,8 +165,8 @@ def main():
         "",
         f"**Generated against weightprobe {__version__}.** This is the public-facing",
         "trust-gate evidence: every claim about what v0.3 catches and what it does",
-        "NOT catch is backed by a row in this matrix, which the CI regenerates on",
-        "every commit.",
+        "NOT catch is backed by a row in this matrix, generated from the corpus by",
+        "`tests/corpus/v0.3/generate_gauntlet_matrix.py`.",
         "",
         "## Summary",
         "",
@@ -176,7 +178,7 @@ def main():
         "TP rate = research-corpus attack samples caught at HIGH or MEDIUM severity.",
         "FP rate = clean-corpus samples mis-flagged at HIGH or MEDIUM severity.",
         "H5* gaps documented = adversarial samples designed to evade the mode, where",
-        "the evasion is confirmed at CI time (zero HIGH findings as expected).",
+        "the evasion is confirmed by the test suite (zero HIGH findings as expected).",
         "",
         "## `mcp` mode",
         "",

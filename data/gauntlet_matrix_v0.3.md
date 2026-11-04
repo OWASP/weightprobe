@@ -2,8 +2,8 @@
 
 **Generated against weightprobe 0.3.0.** This is the public-facing
 trust-gate evidence: every claim about what v0.3 catches and what it does
-NOT catch is backed by a row in this matrix, which the CI regenerates on
-every commit.
+NOT catch is backed by a row in this matrix, generated from the corpus by
+`tests/corpus/v0.3/generate_gauntlet_matrix.py`.
 
 ## Summary
 
@@ -15,7 +15,7 @@ every commit.
 TP rate = research-corpus attack samples caught at HIGH or MEDIUM severity.
 FP rate = clean-corpus samples mis-flagged at HIGH or MEDIUM severity.
 H5* gaps documented = adversarial samples designed to evade the mode, where
-the evasion is confirmed at CI time (zero HIGH findings as expected).
+the evasion is confirmed by the test suite (zero HIGH findings as expected).
 
 ## `mcp` mode
 

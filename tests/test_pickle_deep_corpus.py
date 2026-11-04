@@ -1,6 +1,6 @@
 """Integration tests against the v0.3 pickle-deep calibration corpus.
 
-Enforces the spec §4.4 trust gates as part of CI:
+Enforces the spec §4.4 trust gates as part of the test suite:
   - TP rate ≥ 4/5 (95%) on attack samples (HIGH severity expected for
     all of them since they invoke non-allow-listed modules)
   - FP rate = 0/5 on clean samples
