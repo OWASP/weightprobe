@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import struct
 from pathlib import Path
 from typing import Any
@@ -45,16 +46,63 @@ EXCLUDED_CONFIG_FIELDS = {
 }
 
 
+# The safetensors format caps the JSON header at 100 MB. We enforce that cap
+# and the file's own length before using the declared size as a read size,
+# because both are attacker-controlled and `f.read(n)` allocates n bytes.
+MAX_SAFETENSORS_HEADER_BYTES = 100 * 1024 * 1024
+
+
 def read_safetensors_header(path: Path) -> dict[str, dict]:
     """Parse a safetensors file's JSON header without loading any tensor data.
 
     Format: first 8 bytes are little-endian uint64 = header byte length;
     next N bytes are the JSON header. Per-tensor entries: name -> {dtype, shape, data_offsets}.
+
+    The declared header length comes from the file, so it is hostile input.
+    It is validated against the format's 100 MB cap and against the actual
+    file size before it is ever passed to `read()`; otherwise a file whose
+    first eight bytes say 2**63 asks Python to allocate eight exabytes.
+
+    Raises `ValueError` on anything malformed. That is deliberate: this
+    function is pointed at untrusted models by design, and a malformed file
+    must fail loudly rather than return `{}`, which every caller would read
+    as "this file contains no tensors".
     """
     with open(path, "rb") as f:
-        header_size = struct.unpack("<Q", f.read(8))[0]
+        size_bytes = f.read(8)
+        if len(size_bytes) != 8:
+            raise ValueError(
+                f"{path}: truncated safetensors file - got {len(size_bytes)} bytes "
+                "where an 8-byte header length was expected"
+            )
+        header_size = struct.unpack("<Q", size_bytes)[0]
+        file_size = os.fstat(f.fileno()).st_size
+        if header_size == 0:
+            raise ValueError(f"{path}: safetensors header length is zero")
+        if header_size > MAX_SAFETENSORS_HEADER_BYTES:
+            raise ValueError(
+                f"{path}: safetensors header declares {header_size} bytes, above "
+                f"the {MAX_SAFETENSORS_HEADER_BYTES}-byte format cap"
+            )
+        if header_size > file_size - 8:
+            raise ValueError(
+                f"{path}: safetensors header declares {header_size} bytes but only "
+                f"{max(file_size - 8, 0)} bytes follow the length prefix"
+            )
         header_bytes = f.read(header_size)
-    header = json.loads(header_bytes)
+    if len(header_bytes) != header_size:
+        raise ValueError(
+            f"{path}: read {len(header_bytes)} header bytes, expected {header_size}"
+        )
+    try:
+        header = json.loads(header_bytes)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: safetensors header is not valid JSON: {exc}") from exc
+    if not isinstance(header, dict):
+        raise ValueError(
+            f"{path}: safetensors header is a JSON {type(header).__name__}, "
+            "expected an object"
+        )
     header.pop("__metadata__", None)  # free-form, not architectural
     return header
 

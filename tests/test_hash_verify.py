@@ -152,3 +152,84 @@ def test_excluded_fields_documented():
     assert "transformers_version" in EXCLUDED_CONFIG_FIELDS
     assert "_name_or_path" in EXCLUDED_CONFIG_FIELDS
     assert "use_cache" in EXCLUDED_CONFIG_FIELDS
+
+
+# --------------------------------------------------------------------------
+# Defect 6 (docs/10-weightprobe-gaps.md): the safetensors header length was
+# read as an attacker-controlled uint64 and passed straight to `read()`.
+# These cases are the regression gate. The first one is the positive control:
+# if a well-formed file stops parsing, the hardening is too aggressive and the
+# rest of the suite's verdicts mean nothing.
+# --------------------------------------------------------------------------
+
+def test_header_valid_file_still_parses(tmp_path: Path) -> None:
+    """Positive control for the hardening below."""
+    p = tmp_path / "ok.safetensors"
+    _write_safetensors(p, {"w": ([2, 2], "F32"), "b": ([2], "F32")})
+    h = read_safetensors_header(p)
+    assert set(h) == {"w", "b"}
+    assert h["w"]["shape"] == [2, 2]
+
+
+def test_header_length_beyond_file_is_rejected(tmp_path: Path) -> None:
+    """A header length larger than the file must not become a read size."""
+    p = tmp_path / "huge.safetensors"
+    p.write_bytes(struct.pack("<Q", 2 ** 63) + b'{"w":{}}')
+    with pytest.raises(ValueError, match="bytes follow the length prefix|format cap"):
+        read_safetensors_header(p)
+
+
+def test_header_length_does_not_allocate(tmp_path: Path) -> None:
+    """The rejection must happen before any large allocation.
+
+    A 1 GB declared header on an 8-byte file would previously have asked
+    Python for a 1 GB buffer. Bounding the wall time is a crude but honest
+    proxy for 'we never tried to allocate it'.
+    """
+    import time
+    p = tmp_path / "gig.safetensors"
+    p.write_bytes(struct.pack("<Q", 1 << 30) + b"{}")
+    t0 = time.monotonic()
+    with pytest.raises(ValueError):
+        read_safetensors_header(p)
+    assert time.monotonic() - t0 < 1.0
+
+
+def test_header_over_format_cap_is_rejected(tmp_path: Path) -> None:
+    """Even if the file were big enough, 100 MB is the format's limit."""
+    p = tmp_path / "overcap.safetensors"
+    declared = 100 * 1024 * 1024 + 1
+    p.write_bytes(struct.pack("<Q", declared) + b"\x00" * 16)
+    with pytest.raises(ValueError, match="format cap"):
+        read_safetensors_header(p)
+
+
+def test_header_truncated_prefix_is_rejected(tmp_path: Path) -> None:
+    p = tmp_path / "short.safetensors"
+    p.write_bytes(b"\x01\x02\x03")
+    with pytest.raises(ValueError, match="truncated"):
+        read_safetensors_header(p)
+
+
+def test_header_zero_length_is_rejected(tmp_path: Path) -> None:
+    p = tmp_path / "zero.safetensors"
+    p.write_bytes(struct.pack("<Q", 0) + b"{}")
+    with pytest.raises(ValueError, match="length is zero"):
+        read_safetensors_header(p)
+
+
+def test_header_not_json_is_rejected(tmp_path: Path) -> None:
+    p = tmp_path / "notjson.safetensors"
+    body = b"this is not json"
+    p.write_bytes(struct.pack("<Q", len(body)) + body)
+    with pytest.raises(ValueError, match="not valid JSON"):
+        read_safetensors_header(p)
+
+
+def test_header_json_array_is_rejected(tmp_path: Path) -> None:
+    """A JSON array parses fine but would break every caller's .items()."""
+    p = tmp_path / "arr.safetensors"
+    body = b'[1,2,3]'
+    p.write_bytes(struct.pack("<Q", len(body)) + body)
+    with pytest.raises(ValueError, match="expected an object"):
+        read_safetensors_header(p)
