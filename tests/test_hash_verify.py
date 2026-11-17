@@ -219,8 +219,19 @@ def test_header_zero_length_is_rejected(tmp_path: Path) -> None:
 
 
 def test_header_not_json_is_rejected(tmp_path: Path) -> None:
+    """Caught by the pre-parse object check, before json.loads runs."""
     p = tmp_path / "notjson.safetensors"
     body = b"this is not json"
+    p.write_bytes(struct.pack("<Q", len(body)) + body)
+    with pytest.raises(ValueError, match="must be a JSON object"):
+        read_safetensors_header(p)
+
+
+def test_header_object_that_is_not_json_is_rejected(tmp_path: Path) -> None:
+    """Opens with `{` so it passes the prefix check, then fails to parse.
+    This is the case that still needs the json.loads error path."""
+    p = tmp_path / "badobj.safetensors"
+    body = b'{"w": '
     p.write_bytes(struct.pack("<Q", len(body)) + body)
     with pytest.raises(ValueError, match="not valid JSON"):
         read_safetensors_header(p)
@@ -231,5 +242,52 @@ def test_header_json_array_is_rejected(tmp_path: Path) -> None:
     p = tmp_path / "arr.safetensors"
     body = b'[1,2,3]'
     p.write_bytes(struct.pack("<Q", len(body)) + body)
-    with pytest.raises(ValueError, match="expected an object"):
+    with pytest.raises(ValueError, match="must be a JSON object"):
+        read_safetensors_header(p)
+
+
+# --------------------------------------------------------------------------
+# Found by independent verification of the defect-6 fix, 2026-11-16: the
+# first patch checked the header's JSON type only AFTER parsing it, so a
+# top-level array paid the allocation before being refused, and deeply
+# nested JSON escaped as RecursionError despite the docstring promising
+# ValueError.
+# --------------------------------------------------------------------------
+
+def test_header_array_rejected_before_parsing(tmp_path: Path) -> None:
+    """A top-level array must be refused without being parsed.
+
+    `[[],[],...]` is the cheapest parse-amplification payload available
+    (~26x), so the type check has to precede json.loads, not follow it.
+    """
+    p = tmp_path / "arr2.safetensors"
+    body = b"[" + b"[]," * 20000 + b"[]]"
+    p.write_bytes(struct.pack("<Q", len(body)) + body)
+    with pytest.raises(ValueError, match="must be a JSON object"):
+        read_safetensors_header(p)
+
+
+def test_header_leading_whitespace_still_accepted(tmp_path: Path) -> None:
+    """The prefix scan must not reject a merely indented object."""
+    p = tmp_path / "ws.safetensors"
+    body = b'   \n\t {"w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}'
+    p.write_bytes(struct.pack("<Q", len(body)) + body + b"\x00" * 4)
+    assert "w" in read_safetensors_header(p)
+
+
+def test_header_deep_nesting_raises_valueerror(tmp_path: Path) -> None:
+    """RecursionError must be normalised, as the docstring promises."""
+    p = tmp_path / "deep.safetensors"
+    body = b"{" + b'"a":{' * 100_000
+    p.write_bytes(struct.pack("<Q", len(body)) + body)
+    with pytest.raises(ValueError):
+        read_safetensors_header(p)
+
+
+def test_header_short_body_does_not_fail_open(tmp_path: Path) -> None:
+    """The original defect's real sting: a declared-long header with a short
+    body returned {} silently, which every caller reads as 'no tensors'."""
+    p = tmp_path / "failopen.safetensors"
+    p.write_bytes(struct.pack("<Q", 1 << 30) + b"{}")
+    with pytest.raises(ValueError):
         read_safetensors_header(p)

@@ -67,6 +67,14 @@ def read_safetensors_header(path: Path) -> dict[str, dict]:
     function is pointed at untrusted models by design, and a malformed file
     must fail loudly rather than return `{}`, which every caller would read
     as "this file contains no tensors".
+
+    Known residual: a header that is a *valid* JSON object still expands when
+    parsed, and `json.loads` offers no way to bound that. Measured at roughly
+    18x for an object of many short unique keys, so the 100 MB cap admits
+    about 1.8 GB of peak memory in the worst case. Top-level arrays, the
+    cheaper ~26x payload, are rejected before parsing. Lowering the cap below
+    the format's own limit would reject valid files, so this is documented
+    rather than fixed.
     """
     with open(path, "rb") as f:
         size_bytes = f.read(8)
@@ -94,10 +102,33 @@ def read_safetensors_header(path: Path) -> dict[str, dict]:
         raise ValueError(
             f"{path}: read {len(header_bytes)} header bytes, expected {header_size}"
         )
+    # Reject a non-object header *before* parsing it. The format requires a
+    # JSON object, and a top-level array is the cheapest parse-amplification
+    # payload there is - `[[],[],...]` expands roughly 26x into Python
+    # objects, so checking the type only after `json.loads` would pay the
+    # allocation before refusing it. Scanning a bounded prefix keeps this
+    # check itself cheap; no legitimate header opens with 64 bytes of
+    # whitespace.
+    probe = header_bytes[:64].lstrip(b" \t\r\n")
+    if not probe.startswith(b"{"):
+        raise ValueError(
+            f"{path}: safetensors header must be a JSON object, but it begins "
+            f"with {probe[:1]!r}"
+        )
     try:
         header = json.loads(header_bytes)
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}: safetensors header is not valid JSON: {exc}") from exc
+    except RecursionError as exc:
+        # Deeply nested JSON blows the interpreter stack rather than failing
+        # to parse. The docstring promises ValueError for malformed input, so
+        # normalise it instead of letting a RecursionError escape.
+        raise ValueError(
+            f"{path}: safetensors header is nested too deeply to parse"
+        ) from exc
+    # Unreachable while the prefix check above stands: anything that opens
+    # with `{` and parses is a dict. Retained deliberately so that loosening
+    # or removing that check cannot silently hand callers a non-mapping.
     if not isinstance(header, dict):
         raise ValueError(
             f"{path}: safetensors header is a JSON {type(header).__name__}, "
