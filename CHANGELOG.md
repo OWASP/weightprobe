@@ -2,7 +2,7 @@
 
 All notable changes to `weightprobe` are documented here. The project follows [Keep a Changelog](https://keepachangelog.com/) conventions and uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-11-24
 
 Fixes the six defects an external audit of 0.3.0 surfaced, recorded in
 `docs/10-weightprobe-gaps.md` of the llm-backdoor repository. Two are
