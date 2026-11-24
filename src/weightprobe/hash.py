@@ -51,6 +51,110 @@ EXCLUDED_CONFIG_FIELDS = {
 # because both are attacker-controlled and `f.read(n)` allocates n bytes.
 MAX_SAFETENSORS_HEADER_BYTES = 100 * 1024 * 1024
 
+# Byte width per safetensors dtype, for validating `data_offsets` against the
+# declared shape. Defect 5 in docs/10: these offsets were parsed and never
+# checked, so a shard could declare shape [1000, 1000] float32 with
+# data_offsets [0, 8] and every stage accepted it.
+SAFETENSORS_DTYPE_BYTES = {
+    "BOOL": 1, "U8": 1, "I8": 1, "F8_E5M2": 1, "F8_E4M3": 1,
+    "I16": 2, "U16": 2, "F16": 2, "BF16": 2,
+    "I32": 4, "U32": 4, "F32": 4,
+    "I64": 8, "U64": 8, "F64": 8,
+}
+
+
+def validate_safetensors_offsets(path: Path) -> list[str]:
+    """Check every tensor's `data_offsets` against its shape and dtype.
+
+    Returns a list of human-readable problems; empty means consistent. This
+    is reported rather than raised, because an inconsistent offset table is a
+    finding about the file, not a reason to abort an inventory of it.
+
+    Checks, per tensor: the offsets are a well-formed non-negative pair, the
+    span equals shape-product times dtype width, and the span lies inside the
+    file's data section. Also reports overlapping tensors, which a
+    well-formed file never has.
+    """
+    header = read_safetensors_header(path)
+    file_size = path.stat().st_size
+    with open(path, "rb") as f:
+        header_size = struct.unpack("<Q", f.read(8))[0]
+    data_section = file_size - 8 - header_size
+
+    problems: list[str] = []
+    spans: list[tuple[int, int, str]] = []
+    for name, meta in sorted(header.items()):
+        if not isinstance(meta, dict):
+            problems.append(f"{name}: entry is {type(meta).__name__}, expected object")
+            continue
+        offs = meta.get("data_offsets")
+        shape = meta.get("shape")
+        dtype = meta.get("dtype")
+        if not (isinstance(offs, list) and len(offs) == 2
+                and all(isinstance(x, int) for x in offs)):
+            problems.append(f"{name}: data_offsets is not a pair of integers: {offs!r}")
+            continue
+        begin, end = offs
+        if begin < 0 or end < begin:
+            problems.append(f"{name}: data_offsets [{begin}, {end}] is not a forward range")
+            continue
+        if end > data_section:
+            problems.append(
+                f"{name}: data_offsets end {end} exceeds the {data_section}-byte "
+                "data section"
+            )
+        if dtype not in SAFETENSORS_DTYPE_BYTES:
+            problems.append(f"{name}: unknown dtype {dtype!r}")
+            continue
+        if not (isinstance(shape, list) and all(isinstance(d, int) and d >= 0 for d in shape)):
+            problems.append(f"{name}: shape is not a list of non-negative ints: {shape!r}")
+            continue
+        n_elem = 1
+        for d in shape:
+            n_elem *= d
+        expected = n_elem * SAFETENSORS_DTYPE_BYTES[dtype]
+        if end - begin != expected:
+            problems.append(
+                f"{name}: data_offsets span {end - begin} bytes but shape {shape} "
+                f"of {dtype} needs {expected}"
+            )
+        spans.append((begin, end, name))
+
+    spans.sort()
+    for (b1, e1, n1), (b2, e2, n2) in zip(spans, spans[1:]):
+        if b2 < e1:
+            problems.append(f"{n1} [{b1}, {e1}) overlaps {n2} [{b2}, {e2})")
+    return problems
+
+
+def _shard_index(model_dir: Path) -> dict | None:
+    """Read a sharded-model index if present.
+
+    Defect 3 in docs/10: the fingerprint globbed `*.safetensors` and never
+    read `model.safetensors.index.json`, so remapping which tensor lives in
+    which shard - without touching a shard - left the hash unchanged. This
+    matters more client-side, where MLC's `ndarray-cache.json` *is* the
+    inventory.
+    """
+    for name in sorted(p.name for p in model_dir.glob("*.index.json")):
+        try:
+            raw = json.loads((model_dir / name).read_text())
+        except (OSError, ValueError) as exc:
+            return {"filename": name, "unreadable": f"{type(exc).__name__}: {exc}"}
+        if not isinstance(raw, dict):
+            return {"filename": name, "unreadable": "not a JSON object"}
+        wm = raw.get("weight_map")
+        return {
+            "filename": name,
+            # Sorted pairs rather than the raw dict, so key order in the file
+            # cannot change the hash.
+            "weight_map": sorted(wm.items()) if isinstance(wm, dict) else None,
+            "n_entries": len(wm) if isinstance(wm, dict) else 0,
+            "total_size": (raw.get("metadata") or {}).get("total_size")
+            if isinstance(raw.get("metadata"), dict) else None,
+        }
+    return None
+
 
 def read_safetensors_header(path: Path) -> dict[str, dict]:
     """Parse a safetensors file's JSON header without loading any tensor data.
@@ -166,9 +270,14 @@ def structural_fingerprint(model_dir: Path) -> dict[str, Any]:
     if not model_dir.is_dir():
         raise FileNotFoundError(f"not a directory: {model_dir}")
 
+    # `weightprobe_version` used to live in here as a stale "0.1.0" literal
+    # (defect 5). It is gone rather than corrected: a tool version inside the
+    # hashed structure means every weightprobe release changes the structural
+    # hash of every unchanged model, which defeats the point of having one.
+    # `fingerprint_kind` is the only version that belongs inside, because that
+    # is the one that describes the structure being hashed.
     fp: dict[str, Any] = {
-        "weightprobe_version": "0.1.0",
-        "fingerprint_kind": "structural-v1",
+        "fingerprint_kind": "structural-v2",
     }
 
     # 1. Architecture config (excluding runtime/training fields)
@@ -191,11 +300,20 @@ def structural_fingerprint(model_dir: Path) -> dict[str, Any]:
             "tensors": inventory,
         })
 
-    # 3. Adapter detection - flag presence + include in inventory
-    adapter_path = model_dir / "adapter.safetensors"
-    fp["has_adapter"] = adapter_path.exists()
+    # 3. Shard index. Defect 3: without this, remapping which tensor lives
+    #    in which shard leaves the hash unchanged.
+    fp["shard_index"] = _shard_index(model_dir)
 
-    # 4. Aggregate counts (cheap derived signal)
+    # 4. Adapter detection. Defect 4: this was a single exists() check for
+    #    `adapter.safetensors`, while the HuggingFace/PEFT convention is
+    #    `adapter_model.safetensors` - which inventory.py already knew about.
+    #    So has_adapter read False for a conventionally-named adapter, and
+    #    that flag is one of the properties the AIBOM publishes.
+    adapters = sorted(p.name for p in model_dir.glob("adapter*.safetensors"))
+    fp["adapters"] = adapters
+    fp["has_adapter"] = bool(adapters)
+
+    # 5. Aggregate counts (cheap derived signal)
     total_tensors = sum(f["n_tensors"] for f in fp["safetensors"])
     fp["total_tensors"] = total_tensors
 

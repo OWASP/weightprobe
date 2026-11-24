@@ -96,19 +96,44 @@ def _sha256_of_file(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> str:
     return h.hexdigest()
 
 
+# Paths that are never part of a model's shipped content. Everything else is
+# hashed. Defect 1 in docs/10: this used to be a suffix ALLOW-list of
+# {.safetensors, .json, .txt, .tokenizer, .model}, which excluded every weight
+# format this project cares about - params_shard_*.bin (MLC/WebLLM), .onnx,
+# .onnx_data, .gguf, PyTorch .bin. On a WebLLM or ONNX directory `sign` hashed
+# the configs and the tokenizer and pinned NONE of the actual weights, while
+# `verify-signed` still reported VALID.
+#
+# An allow-list of formats cannot keep pace with model formats; a deny-list of
+# known-irrelevant paths can. This is the inversion the defect report asked
+# for, and it is why the talk material's "files-pin covers the rest" claim
+# needed correcting.
+_EXCLUDED_NAMES = {
+    "weightprobe-manifest.json",
+    "weightprobe-manifest.sig",
+    ".DS_Store",
+}
+_EXCLUDED_DIRS = {".git", ".cache", "__pycache__", ".ipynb_checkpoints"}
+
+
 def _enumerate_artifacts(model_dir: Path) -> list[FileEntry]:
-    """List safetensors + config files under model_dir (excluding manifest+sig)."""
+    """Hash every shipped file under model_dir, excluding only VCS/editor
+    noise and weightprobe's own manifest and signature.
+
+    Note for callers upgrading: a manifest built before this change did not
+    cover weight files, so signatures made against one must be regenerated.
+    """
     out: list[FileEntry] = []
     for path in sorted(model_dir.rglob("*")):
-        if not path.is_file():
+        if not path.is_file() or path.is_symlink():
             continue
-        if path.name in {"weightprobe-manifest.json", "weightprobe-manifest.sig"}:
+        rel_parts = path.relative_to(model_dir).parts
+        if any(part in _EXCLUDED_DIRS for part in rel_parts[:-1]):
             continue
-        if path.suffix not in {".safetensors", ".json", ".txt", ".tokenizer", ".model"}:
+        if path.name in _EXCLUDED_NAMES:
             continue
-        rel = path.relative_to(model_dir).as_posix()
         out.append(FileEntry(
-            name=rel,
+            name=path.relative_to(model_dir).as_posix(),
             size=path.stat().st_size,
             sha256=_sha256_of_file(path),
         ))
@@ -267,9 +292,29 @@ def emit_aibom(
         "bom-ref": "model:" + digest[:16],
         "name": model_dir.name,
         "version": "unknown",
-        "hashes": [
-            {"alg": "SHA-256", "content": f["sha256"] if isinstance(f, dict) else f.sha256}
-            for f in [{"sha256": entry.sha256, "name": entry.name} for entry in files][:5]
+        # Defect 2 in docs/10: this used to be `[...][:5]` over path-sorted
+        # files with the filenames dropped, so a CycloneDX consumer received
+        # five digests it could not attribute to anything - on a 22-shard MLC
+        # model or a four-shard checkpoint, not an inventory. The inner
+        # comprehension also always produced dicts, making the `isinstance`
+        # ternary's else-branch dead.
+        #
+        # A machine-learning-model spanning many files has no single content
+        # hash, so `hashes` does not belong on the parent at all. Each file is
+        # modelled as a nested `file` component carrying its own name, size and
+        # digest, which is both attributable and complete. The model-level
+        # structural digest stays in `properties` below.
+        "components": [
+            {
+                "type": "file",
+                "bom-ref": "file:" + entry.sha256[:16],
+                "name": entry.name,
+                "hashes": [{"alg": "SHA-256", "content": entry.sha256}],
+                "properties": [
+                    {"name": "weightprobe.size_bytes", "value": str(entry.size)},
+                ],
+            }
+            for entry in files
         ],
         "properties": [
             {"name": "weightprobe.structural_hash", "value": digest},
@@ -277,6 +322,7 @@ def emit_aibom(
             {"name": "weightprobe.total_tensors", "value": str(fp.get("total_tensors", 0))},
             {"name": "weightprobe.has_adapter", "value": str(bool(fp.get("has_adapter")))},
             {"name": "weightprobe.n_safetensors_files", "value": str(len(fp.get("safetensors", [])))},
+            {"name": "weightprobe.n_files_pinned", "value": str(len(files))},
         ],
     }
 

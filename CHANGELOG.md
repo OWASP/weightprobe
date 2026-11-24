@@ -2,6 +2,109 @@
 
 All notable changes to `weightprobe` are documented here. The project follows [Keep a Changelog](https://keepachangelog.com/) conventions and uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Fixes the six defects an external audit of 0.3.0 surfaced, recorded in
+`docs/10-weightprobe-gaps.md` of the llm-backdoor repository. Two are
+**breaking**; both are called out below.
+
+Every fix ships with a test that was first confirmed to fail against 0.3.0.
+Defect 1 had survived release precisely because no test could see it: the
+signing fixture only ever created `.safetensors` and `config.json`, both
+inside the allow-list that was the bug.
+
+### Fixed — `sign` pinned no weights at all on common layouts
+
+- **BREAKING. `_enumerate_artifacts` filtered candidates through a suffix
+  allow-list** of `{.safetensors, .json, .txt, .tokenizer, .model}`. Every
+  weight format outside it was silently skipped: `params_shard_*.bin`
+  (MLC/WebLLM), `.onnx`, `.onnx_data`, `.gguf`, and PyTorch `.bin`. On a
+  WebLLM or ONNX directory `sign` hashed the configs and the tokenizer,
+  pinned **none of the actual weights**, and `verify-signed` still reported
+  `VALID`. Measured: a 9-file directory pinned 2 files, and editing
+  `params_shard_0.bin` left the manifest byte-identical.
+
+  The policy is now inverted — every file is hashed except weightprobe's own
+  manifest and signature, `.DS_Store`, and the contents of `.git`,
+  `.cache`, `__pycache__` and `.ipynb_checkpoints`. An allow-list of formats
+  cannot keep pace with model formats; a deny-list of known-irrelevant paths
+  can.
+
+  **Manifests built before this change did not cover weight files.
+  Regenerate and re-sign them.**
+
+### Fixed — the AIBOM was not a file inventory
+
+- **`emit_aibom` truncated `hashes[]` to five entries and dropped the
+  filenames.** Three problems in four lines: `[:5]` over path-sorted files,
+  no `name` on any entry, and an `isinstance` ternary whose `else` branch was
+  dead because the inner comprehension always produced dicts. Measured on a
+  7-shard checkpoint: 9 files pinned, 5 unnamed digests emitted, **4 files
+  absent entirely**.
+
+  A model spanning many files has no single content hash, so `hashes` no
+  longer appears on the parent component. Each file is now a nested
+  CycloneDX `file` component carrying its own name, size and digest. A
+  `weightprobe.n_files_pinned` property reports the count.
+
+### Fixed — structural hash blind spots
+
+- **BREAKING, `structural-v1` → `structural-v2`. The shard index was
+  ignored.** `structural_fingerprint` globbed `*.safetensors` and never read
+  `model.safetensors.index.json`, so remapping which tensor lives in which
+  shard — without touching a single shard — left the hash unchanged. The
+  index is now part of the fingerprint, with `weight_map` recorded as sorted
+  pairs so key order in the file cannot affect the hash. This matters more
+  client-side, where MLC's `ndarray-cache.json` *is* the inventory.
+- **Adapter detection missed the HuggingFace/PEFT convention.**
+  `has_adapter` was a single `exists()` check for `adapter.safetensors`,
+  while the convention is `adapter_model.safetensors` — which
+  `inventory.py` already allow-listed. So the flag read `False` for a
+  conventionally-named adapter, and it is one of the properties the AIBOM
+  publishes. Now globs `adapter*.safetensors` and also records the names.
+- **A stale version literal sat inside the hashed structure.**
+  `weightprobe_version` was written as `"0.1.0"` while `__version__` was
+  `0.3.0`. It is **removed** rather than corrected: a tool version inside the
+  canonicalised fingerprint would change the structural hash of every
+  unchanged model on every release, which defeats the purpose of having one.
+  `fingerprint_kind` is the only version that belongs in there.
+
+  **Structural hashes produced by 0.3.0 and earlier will not match.**
+
+### Added — `data_offsets` validation
+
+- `validate_safetensors_offsets()` checks every tensor's offsets against its
+  declared shape and dtype, that the span lies inside the file's data
+  section, and that no two tensors overlap. Previously `data_offsets` was
+  parsed and never checked anywhere: a shard declaring shape `[1000, 1000]`
+  float32 with `data_offsets [0, 8]` was accepted by every stage.
+
+  Reported, not raised — an inconsistent offset table is a finding about the
+  file, not a structural difference between two models. `weightprobe hash`
+  prints the inconsistencies and `--json` carries them under
+  `offset_problems`.
+
+### Fixed — the safetensors header read was unbounded
+
+- `read_safetensors_header` took an 8-byte attacker-controlled `uint64` and
+  passed it straight to `read()`. The real defect was not the
+  denial-of-service we first assumed but a **fail-open**: a declared-long
+  header with a short body returned `{}` and no error, and every caller
+  reads `{}` as "this file contains no tensors" — so a shard whose header
+  length was merely inflated inventoried as clean.
+
+  Now enforces the format's 100 MB header cap, rejects a length exceeding
+  the bytes that follow the prefix, rejects a zero length and a short
+  prefix, rejects a non-object header on a bounded prefix scan *before*
+  parsing (a top-level JSON array expands ~26x, so checking the type after
+  `json.loads` paid the allocation first), normalises `RecursionError` from
+  deeply nested JSON, and raises `ValueError` throughout.
+
+  Documented residual: a *valid* JSON object of many short keys still
+  expands about 18x and `json.loads` offers no way to bound that, so the
+  100 MB cap admits roughly 1.8 GB of peak memory. Lowering the cap below
+  the format's own limit would reject valid files.
+
 ## [0.3.0] - 2026-11-04
 
 First published release since 0.2.0. A `v0.3.0` tag was cut on 2026-06-19 but never uploaded; this release supersedes it and folds in everything since.

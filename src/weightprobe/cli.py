@@ -31,17 +31,46 @@ from weightprobe.signing import (
 
 
 def _cmd_hash(args: argparse.Namespace) -> int:
+    from weightprobe.hash import validate_safetensors_offsets
     digest, fp = compute_hash(args.model_dir)
+
+    # Defect 5 in docs/10: `data_offsets` was parsed and never checked
+    # against the declared shape and dtype. Reported here rather than folded
+    # into the hash, because an inconsistent offset table is a finding about
+    # the file, not a structural difference between two models.
+    offset_problems: dict[str, list[str]] = {}
+    for st in sorted(args.model_dir.glob("*.safetensors")):
+        try:
+            found = validate_safetensors_offsets(st)
+        except (OSError, ValueError) as exc:
+            found = [f"could not validate: {type(exc).__name__}: {exc}"]
+        if found:
+            offset_problems[st.name] = found
+
     if args.json:
         out = {"hash": digest, "fingerprint": fp} if args.full else {"hash": digest}
+        if offset_problems:
+            out["offset_problems"] = offset_problems
         print(json.dumps(out, indent=2 if args.pretty else None))
     else:
-        print(f"weightprobe-hash-v1 {digest}  {args.model_dir}")
+        print(f"weightprobe-hash-v2 {digest}  {args.model_dir}")
         if args.full:
             print(f"  config-keys: {len(fp.get('config') or {})}")
             print(f"  safetensors files: {len(fp['safetensors'])}")
             print(f"  total tensors: {fp['total_tensors']}")
             print(f"  has_adapter: {fp['has_adapter']}")
+            if fp.get("adapters"):
+                print(f"  adapters: {', '.join(fp['adapters'])}")
+            idx = fp.get("shard_index")
+            if idx:
+                print(f"  shard index: {idx['filename']} ({idx.get('n_entries', 0)} entries)")
+        if offset_problems:
+            n = sum(len(v) for v in offset_problems.values())
+            print(f"  WARNING: {n} data_offsets inconsistency(ies) "
+                  f"in {len(offset_problems)} file(s):")
+            for fname in sorted(offset_problems):
+                for msg in offset_problems[fname][:5]:
+                    print(f"    {fname}: {msg}")
     return 0
 
 
