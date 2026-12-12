@@ -57,6 +57,6 @@ Why this is the right default: the false-positive cost is that defenders see HIG
 
 ## Provenance and license
 
-All samples in this corpus are MIT-licensed under the weightprobe repo. They are reconstructions for *defensive research*, modelled exclusively on PUBLIC reporting of the nullifAI bypass class and classic malicious-pickle attack shapes. They contain no real attacker artifacts.
+All samples in this corpus are licensed under the weightprobe repo's license (Apache-2.0; MIT in 0.4.0 and earlier). They are reconstructions for *defensive research*, modelled exclusively on PUBLIC reporting of the nullifAI bypass class and classic malicious-pickle attack shapes. They contain no real attacker artifacts.
 
 Last verified: 2026-06-12 against weightprobe v0.3.0.dev0.

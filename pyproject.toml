@@ -8,7 +8,7 @@ version = "0.4.0"
 description = "Defensive tooling for architectural backdoors, MCP supply-chain attacks, and compression-evading pickle trojans in transformer LLM repos and agent runtimes — eleven detection modes (hash, verify, inventory, spectral, diff-base, payload-shape, scan, live-probe, rev-trigger, mcp, pickle-deep) plus OpenSSF-style signing and OWASP AI BOM emission."
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = {text = "Apache-2.0"}
 authors = [{name = "Bodhisattva Das", email = "bodhisattva.das@rudrasecure.com"}]
 keywords = [
     "llm-security",
@@ -22,7 +22,7 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Information Technology",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",

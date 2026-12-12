@@ -131,7 +131,28 @@ wrong and how you measured it, not only what changed. Releases follow
 - Say in the description which claims the change makes and which test backs
   each one.
 
+## Sign your commits (DCO)
+
+Every commit must carry a Developer Certificate of Origin sign-off. It
+certifies that you wrote the change, or otherwise have the right to submit it
+under the project's license. Read the certificate at
+<https://developercertificate.org/>, then sign off with `-s`:
+
+```bash
+git commit -s -m "Fix the thing"
+```
+
+This adds a line like `Signed-off-by: Your Name <you@example.com>` to the
+commit message. It must use your real name and an email address you can be
+reached at. If you forgot, `git commit --amend -s` fixes the last commit, and
+`git rebase --signoff main` fixes a whole branch.
+
 ## License
 
-weightprobe is MIT-licensed. By submitting a contribution you agree that it
-is licensed under the same terms (see [LICENSE](LICENSE)).
+weightprobe is licensed under the [Apache License 2.0](LICENSE). By
+submitting a contribution you agree that it is licensed under the same terms,
+as section 5 of the license sets out.
+
+Keep the [NOTICE](NOTICE) file intact. If your contribution includes
+third-party code, say so in the pull request, and add any attribution its
+license requires to NOTICE.

@@ -244,4 +244,8 @@ Any single layer is evadable. The whole stack is hard.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). If you redistribute weightprobe or a derivative of it, the Apache License requires you to carry the attribution in NOTICE with it.
+
+Versions 0.1.0 through 0.4.0 were released under the MIT License, and those releases remain available under MIT.
+
+If you use weightprobe in research, please cite it: see [CITATION.cff](CITATION.cff), or use the **Cite this repository** button on GitHub.

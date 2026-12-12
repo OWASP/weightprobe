@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use weightprobe in your work, please cite it as below."
+type: software
+title: "weightprobe: ingest-time supply-chain defence for AI artifacts"
+abstract: >-
+  An analysis CLI that checks AI artifacts for supply-chain attacks before
+  they are loaded: architectural backdoors in model weights, loader-style
+  trojans, malicious MCP servers, compression-evading pickles and unsafe
+  serialized agent state. Includes model signing and CycloneDX AI BOM output.
+authors:
+  - family-names: Das
+    given-names: Bodhisattva
+    affiliation: RUDRA Cybersecurity
+repository-code: "https://github.com/bdas-sec/weightprobe"
+url: "https://pypi.org/project/weightprobe/"
+license: Apache-2.0
+keywords:
+  - llm-security
+  - ai-supply-chain
+  - backdoor-detection
+  - model-attestation
+  - mcp
+  - pickle
