@@ -1,5 +1,9 @@
 # weightprobe
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25407878.svg)](https://doi.org/10.5281/zenodo.25407878)
+[![PyPI](https://img.shields.io/pypi/v/weightprobe)](https://pypi.org/project/weightprobe/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 **Ingest-time supply-chain defence for AI: model weights, MCP servers, and pickle trojans.**
 
 `weightprobe` is an analysis CLI that detects four classes of supply-chain attack against AI artifacts: (a) **architectural backdoors** — adapters or weight-edits inserted into model files; (b) **loader-style trojans** — malicious scripts that ship *beside* untouched weights; (c) **merged-into-base backdoors** — abliterations and distilled-in trojans where the weights have been edited in place; (d) **MCP-server supply-chain attacks** — malicious behaviour hidden in MCP manifests or their referenced implementation files (postmark-mcp class, gemini-mcp-tool CVE-2026-0755, mcp-remote CVE-2025-6514); and (e) **compression-evading pickle attacks** — the nullifAI 7z bypass and friends. Plus OpenSSF-style ed25519 model signing and OWASP CycloneDX 1.6 AI BOM emission.
@@ -241,6 +245,20 @@ weightprobe v0.3 is **defence-in-depth**, not a complete defence. Every detectio
 6. **Behavioural monitoring** — catch-all for "we missed something"
 
 Any single layer is evadable. The whole stack is hard.
+
+## Citing weightprobe
+
+Archived on Zenodo. The DOI above is the **concept DOI**, which always resolves
+to the newest version. Cite that one unless you need to pin a specific release,
+in which case use the version DOI shown on that release's Zenodo record.
+
+```
+B. Das, "weightprobe: ingest-time supply-chain defence for AI artifacts",
+software, Apache-2.0, 2026. doi:10.5281/zenodo.25407878
+```
+
+See [CITATION.cff](CITATION.cff), which GitHub reads for the "Cite this
+repository" button.
 
 ## License
 

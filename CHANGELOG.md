@@ -4,6 +4,13 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
+### Added
+
+- DOI badge, a citation section in the README and a `doi` field in
+  `CITATION.cff`, all pointing at the **concept** DOI
+  `10.5281/zenodo.25407878`, which resolves to the newest version rather than
+  pinning 0.4.3. The per-version DOI for 0.4.3 is `10.5281/zenodo.25407879`.
+
 ## [0.4.3] - 2026-12-19
 
 No functional change to any detection mode. This release corrects provenance
