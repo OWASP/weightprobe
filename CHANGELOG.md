@@ -4,11 +4,20 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-19
+
+No code changes. `src/` is byte-identical to 0.4.0. This release exists to carry
+the licence change and the community files, and to be the first version that
+`pip install weightprobe` serves under Apache-2.0.
+
 ### Changed
 
 - **License changed from MIT to Apache-2.0** for future releases. A `NOTICE`
   file carries the project's attribution, which Apache-2.0 requires
   redistributors to pass on. 0.4.0 and earlier remain available under MIT.
+  The wheel and sdist now ship `NOTICE` alongside `LICENSE`, so an install
+  carries the attribution the licence requires. Package metadata uses the
+  PEP 639 `License-Expression` field rather than a `License ::` classifier.
 
 ### Added
 
