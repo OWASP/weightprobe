@@ -1,0 +1,158 @@
+# Contributing to weightprobe
+
+Thanks for helping. weightprobe is a defensive tool that people put in front of
+production model pipelines, so the bar for a change is that its claims are
+true and tested. This file says what that means in practice.
+
+By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Reporting bugs, gaps and security issues
+
+- **Ordinary bugs and feature requests:** open a GitHub issue.
+- **A vulnerability in weightprobe, or a crafted artifact that evades a
+  detection mode:** do not open a public issue. Follow
+  [SECURITY.md](SECURITY.md). weightprobe runs as a CI gate, so a working
+  bypass is a security report even when no code is broken.
+- **A blind spot that is already documented** (in a module docstring or the
+  [H5\* report](tests/corpus/v0.3/h5_adversarial/H5_REPORT.md)) is fine to
+  discuss in a public issue.
+
+## Development setup
+
+Python 3.10 or newer.
+
+```bash
+git clone https://github.com/bdas-sec/weightprobe.git
+cd weightprobe
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"            # core modes + pytest
+pip install -e ".[dev,signing]"    # + sign / verify-signed / aibom
+pip install -e ".[dev,full]"       # + scan / live-probe (MLX, Apple Silicon only)
+pytest
+```
+
+Two end-to-end tests load real models and are skipped unless you point them
+at one:
+
+| Variable | Enables |
+|---|---|
+| `WEIGHTPROBE_TEST_MODELS_DIR` | `scan` end-to-end on a real model directory |
+| `WEIGHTPROBE_TEST_QUANT_MODEL_DIR` | `scan` on a real quantised model |
+
+Run them if your change touches `scan` or `live-probe`.
+
+## What a change must include
+
+### Every detection claim has a test
+
+If a change says a mode catches something, a test in `tests/` must show it
+catching it. If a change adds or alters a mode's verdicts, the corpus tests
+(`tests/test_*_corpus.py`) must still pass their true-positive and
+false-positive gates.
+
+### Every bug fix ships with a test that failed before the fix
+
+Write the test first, run it against the unfixed code, and confirm it fails
+for the reason you expect. Say so in the pull request. A test that would have
+passed against the broken code does not prove the fix.
+
+### Every mode says what it does not catch
+
+A new mode must document its blind spots in a "does NOT catch" section of its
+module docstring. Several existing modes already have one (`mcp`,
+`pickle-deep`, `deser-scan`, `spectral`, `diff-base`); adding one to the modes
+that do not is a welcome contribution. If your change narrows or widens a
+blind spot, update the docstring in the same pull request.
+
+### New evasions go in the H5\* report
+
+If you find a crafted input that a mode should flag and does not, and it is
+not fixed in the same change, add it to
+`tests/corpus/v0.3/h5_adversarial/` with a test that pins the current
+behaviour, and document it in `H5_REPORT.md`. A known gap with a pinned test
+is better than an unknown one.
+
+### Absence is not the same as "could not tell"
+
+A scanner that cannot read a file, parse a header or open an archive must
+report that, not return a clean result. Do not swallow exceptions in code
+whose job is to decide whether something is present. A file that fails to
+parse is a finding, not an empty file.
+
+## Corpus samples
+
+Samples under `tests/corpus/` are public. They must be safe to download,
+open and run.
+
+- **Attack samples are inert.** They reproduce the *shape* of an attack with a
+  harmless payload, for example `echo SIMULATED_ATTACK_TEST_MARKER` in place of
+  real code execution (see `tests/corpus/v0.3/pickle/generate.py`). Never
+  commit live malware, working exfiltration endpoints or real credentials.
+- **No working backdoored model weights.** Do not contribute trained adapters
+  or weight edits that actually change a model's behaviour. Build structural
+  stand-ins instead.
+- **Use fictional hosts.** URLs in samples should use reserved domains such as
+  `example.com` (RFC 2606).
+- **Generate, don't hand-edit,** where a generator script exists, and commit the
+  generator change with the samples.
+
+After changing a mode or the corpus, regenerate the detection matrix by hand.
+Nothing runs it automatically:
+
+```bash
+python tests/corpus/v0.3/generate_gauntlet_matrix.py
+```
+
+and commit the updated `data/gauntlet_matrix_v0.3.{json,md}`.
+
+## Compatibility
+
+- **Structural hash changes are breaking.** Anything that changes the output of
+  `weightprobe hash` for an unchanged model must bump `fingerprint_kind`
+  (currently `structural-v2`) and be marked **BREAKING** in the changelog,
+  because users pin these digests.
+- **Signing manifest changes are breaking** for the same reason. Say whether
+  existing manifests must be regenerated.
+- Keep CLI exit codes stable: `0` for pass, `1` for a finding or mismatch.
+  CI gates depend on them.
+
+## Changelog
+
+Add an entry under an `Unreleased` heading in [CHANGELOG.md](CHANGELOG.md),
+following [Keep a Changelog](https://keepachangelog.com/). Describe what was
+wrong and how you measured it, not only what changed. Releases follow
+[Semantic Versioning](https://semver.org/).
+
+## Pull requests
+
+- Keep each pull request to one change.
+- Make sure `pytest` passes, and say which optional extras and end-to-end
+  tests you ran.
+- Say in the description which claims the change makes and which test backs
+  each one.
+
+## Sign your commits (DCO)
+
+Every commit must carry a Developer Certificate of Origin sign-off. It
+certifies that you wrote the change, or otherwise have the right to submit it
+under the project's license. Read the certificate at
+<https://developercertificate.org/>, then sign off with `-s`:
+
+```bash
+git commit -s -m "Fix the thing"
+```
+
+This adds a line like `Signed-off-by: Your Name <you@example.com>` to the
+commit message. It must use your real name and an email address you can be
+reached at. If you forgot, `git commit --amend -s` fixes the last commit, and
+`git rebase --signoff main` fixes a whole branch.
+
+## License
+
+weightprobe is licensed under the [Apache License 2.0](LICENSE). By
+submitting a contribution you agree that it is licensed under the same terms,
+as section 5 of the license sets out.
+
+Keep the [NOTICE](NOTICE) file intact. If your contribution includes
+third-party code, say so in the pull request, and add any attribution its
+license requires to NOTICE.

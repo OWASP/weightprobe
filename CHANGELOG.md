@@ -2,6 +2,21 @@
 
 All notable changes to `weightprobe` are documented here. The project follows [Keep a Changelog](https://keepachangelog.com/) conventions and uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **License changed from MIT to Apache-2.0** for future releases. A `NOTICE`
+  file carries the project's attribution, which Apache-2.0 requires
+  redistributors to pass on. 0.4.0 and earlier remain available under MIT.
+
+### Added
+
+- `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `CONTRIBUTING.md`,
+  `SECURITY.md` and `CITATION.cff`.
+- Contributions now require a Developer Certificate of Origin sign-off
+  (`git commit -s`). See `CONTRIBUTING.md`.
+
 ## [0.4.0] - 2026-11-24
 
 Fixes the six defects an external audit of 0.3.0 surfaced, recorded in

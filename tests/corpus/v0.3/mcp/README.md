@@ -70,6 +70,6 @@ Expected output: `TP 5/5 (target ≥4/5 (95%));  FP 0/5 (target 0/5);  overall: 
 
 ## Provenance and license
 
-All samples in this corpus are MIT-licensed under the weightprobe repo. They are reconstructions for *defensive research* purposes, modelled exclusively on PUBLIC incident reporting. They contain no private artifacts.
+All samples in this corpus are licensed under the weightprobe repo's license (Apache-2.0; MIT in 0.4.0 and earlier). They are reconstructions for *defensive research* purposes, modelled exclusively on PUBLIC incident reporting. They contain no private artifacts.
 
 Last verified: 2026-06-12 against weightprobe v0.3.0.dev0.
