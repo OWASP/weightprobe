@@ -31,7 +31,7 @@ Report privately by either of:
 
 - GitHub's private vulnerability reporting: the **Report a vulnerability**
   button on this repository's **Security** tab.
-- Email to **bodhisattva.das@rudrasecure.com**, with `weightprobe security`
+- Email to **bodhisattva.das@owasp.org**, with `weightprobe security`
   in the subject.
 
 Please include:

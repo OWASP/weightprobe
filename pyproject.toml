@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-authors = [{name = "Bodhisattva Das", email = "bodhisattva.das@rudrasecure.com"}]
+authors = [{name = "Bodhisattva Das", email = "bodhisattva.das@owasp.org"}]
 keywords = [
     "llm-security",
     "supply-chain",

@@ -20,6 +20,12 @@ published 0.4.2.
 
 ### Changed
 
+- **The contact address moves off the RUDRA domain.** `pyproject.toml`,
+  `CODE_OF_CONDUCT.md` and `SECURITY.md` pointed at
+  `bodhisattva.das@rudrasecure.com`, which no longer reaches the maintainer.
+  `SECURITY.md` is the vulnerability-reporting channel, so a stale address there
+  sends disclosures nowhere, which is a poor property for a security tool. All
+  three now use `bodhisattva.das@owasp.org`.
 - **The RUDRA Cybersecurity affiliation is removed** from `CITATION.cff`, the
   `NOTICE` copyright line and `.zenodo.json`. The project was begun during the
   author's time at RUDRA and is now submitted as an OWASP project. No new
