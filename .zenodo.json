@@ -1,7 +1,7 @@
 {
   "upload_type": "software",
   "title": "weightprobe: ingest-time supply-chain defence for AI artifacts",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "license": "apache-2.0",
   "access_right": "open",
   "creators": [
@@ -9,7 +9,7 @@
       "name": "Das, Bodhisattva"
     }
   ],
-  "description": "<p>An analysis CLI that checks AI artifacts for supply-chain attacks before they are loaded: architectural backdoors in model weights, loader-style trojans, malicious MCP servers, compression-evading pickles and unsafe serialized agent state. Includes model signing and CycloneDX AI BOM output.</p><p>Apache-2.0 release. Fixes a version-reporting defect in 0.4.1, which reported itself as 0.4.0 and embedded that wrong version into signed manifests and the AI BOM. The version is now derived from package metadata rather than kept as a second hardcoded copy. Versions 0.1.0 through 0.4.0 were released under the MIT License and those releases remain available under MIT.</p>",
+  "description": "<p>An analysis CLI that checks AI artifacts for supply-chain attacks before they are loaded: architectural backdoors in model weights, loader-style trojans, malicious MCP servers, compression-evading pickles and unsafe serialized agent state. Includes model signing and CycloneDX AI BOM output.</p><p>This release corrects two provenance defects in the attestation output itself. Up to 0.4.1 the tool reported its own version as 0.4.0 and embedded that wrong value into signed manifests and the AI BOM; the version is now derived from package metadata rather than kept as a second hardcoded copy. Up to 0.4.2 the AI BOM named an unrelated project as the generating tool's vendor, in the field a consumer reads to correlate tool provenance.</p><p>Versions 0.1.0 through 0.4.0 were released under the MIT License and those releases remain available under MIT. Apache-2.0 applies from 0.4.1 onward.</p>",
   "keywords": [
     "llm-security",
     "ai-supply-chain",

@@ -4,10 +4,11 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
-Version numbers in `pyproject.toml`, `CITATION.cff` and `.zenodo.json` stay at
-0.4.2 until a release is cut, per the release section of `CONTRIBUTING.md`.
-A source build from this tree therefore reports 0.4.2 while differing from the
-published 0.4.2.
+## [0.4.3] - 2026-12-19
+
+No functional change to any detection mode. This release corrects provenance
+metadata the tool writes about itself, and is the first release archived with a
+DOI.
 
 ### Fixed
 
