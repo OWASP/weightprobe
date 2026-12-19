@@ -10,7 +10,6 @@ abstract: >-
 authors:
   - family-names: Das
     given-names: Bodhisattva
-    affiliation: RUDRA Cybersecurity
 repository-code: "https://github.com/bdas-sec/weightprobe"
 url: "https://pypi.org/project/weightprobe/"
 license: Apache-2.0

@@ -6,8 +6,7 @@
   "access_right": "open",
   "creators": [
     {
-      "name": "Das, Bodhisattva",
-      "affiliation": "RUDRA Cybersecurity"
+      "name": "Das, Bodhisattva"
     }
   ],
   "description": "<p>An analysis CLI that checks AI artifacts for supply-chain attacks before they are loaded: architectural backdoors in model weights, loader-style trojans, malicious MCP servers, compression-evading pickles and unsafe serialized agent state. Includes model signing and CycloneDX AI BOM output.</p><p>Apache-2.0 release. Fixes a version-reporting defect in 0.4.1, which reported itself as 0.4.0 and embedded that wrong version into signed manifests and the AI BOM. The version is now derived from package metadata rather than kept as a second hardcoded copy. Versions 0.1.0 through 0.4.0 were released under the MIT License and those releases remain available under MIT.</p>",

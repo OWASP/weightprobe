@@ -4,6 +4,29 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
+Version numbers in `pyproject.toml`, `CITATION.cff` and `.zenodo.json` stay at
+0.4.2 until a release is cut, per the release section of `CONTRIBUTING.md`.
+A source build from this tree therefore reports 0.4.2 while differing from the
+published 0.4.2.
+
+### Fixed
+
+- **The CycloneDX AI BOM named `Ruflo` as the tool vendor.** Ruflo is an
+  unrelated project. `metadata.tools[].vendor` is the field a consumer uses to
+  correlate tool provenance, so every AI BOM emitted up to and including 0.4.2
+  misattributed the generating tool. The vendor is now `Bodhisattva Das`.
+  Two tests cover it, and both were checked against the broken 0.4.2 first: they
+  fail there with `'Ruflo' is contained here: {"vendor": "Ruflo", ...}`.
+
+### Changed
+
+- **The RUDRA Cybersecurity affiliation is removed** from `CITATION.cff`, the
+  `NOTICE` copyright line and `.zenodo.json`. The project was begun during the
+  author's time at RUDRA and is now submitted as an OWASP project. No new
+  affiliation is asserted in its place, because the OWASP submission is pending
+  rather than accepted and claiming it early would be the same misattribution
+  the vendor fix above corrects.
+
 ## [0.4.2] - 2026-12-19
 
 ### Fixed

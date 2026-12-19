@@ -8,6 +8,7 @@ version, so the mismatch put a false provenance string into the artifacts this
 package exists to make trustworthy.
 """
 
+import pathlib
 import subprocess
 import sys
 
@@ -60,3 +61,32 @@ def test_signing_embeds_the_same_version():
     assert '__version__ = "' not in src, (
         "signing.py defines its own __version__, which can drift from the package"
     )
+
+
+def test_aibom_vendor_is_not_an_unrelated_project():
+    """The AI BOM named "Ruflo" as the tool vendor up to and including 0.4.2.
+
+    Ruflo is a different project. `metadata.tools[].vendor` is the field a
+    downstream consumer uses to correlate tool provenance, so a wrong value
+    there misattributes every AI BOM the tool has ever emitted. It survived
+    because nothing asserted on it.
+    """
+    from weightprobe import signing
+    src = pathlib.Path(signing.__file__).read_text()
+    assert '"Ruflo"' not in src, "AI BOM still names Ruflo as the vendor"
+
+
+def test_aibom_tool_entry_is_self_consistent(tmp_path):
+    """Generate a real AI BOM and check the tool entry it actually emits."""
+    import json, subprocess
+    (tmp_path / "config.json").write_text('{"x": 1}')
+    (tmp_path / "a.bin").write_bytes(b"hello")
+    out = subprocess.run(
+        [sys.executable, "-m", "weightprobe.cli", "aibom", "--fast", "--pretty", str(tmp_path)],
+        capture_output=True, text=True,
+    )
+    assert out.returncode == 0, out.stderr
+    tools = json.loads(out.stdout)["metadata"]["tools"]
+    entry = next(t for t in tools if t.get("name") == "weightprobe")
+    assert entry["version"] == _installed_version(), entry
+    assert "Ruflo" not in json.dumps(entry), entry

@@ -390,7 +390,7 @@ def emit_aibom(
             "timestamp": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "tools": [
                 {
-                    "vendor": "Ruflo",
+                    "vendor": "Bodhisattva Das",
                     "name": "weightprobe",
                     "version": __version__,
                 }
