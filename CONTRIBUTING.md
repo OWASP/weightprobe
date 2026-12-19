@@ -136,9 +136,11 @@ the Zenodo record. It still drives GitHub's own citation box, so the two files
 have to be kept in step by hand. A stale `.zenodo.json` does not fail the
 release, it just archives the wrong version number under a new DOI.
 
-Zenodo archives a release only if the repository was enabled in Zenodo
-**before** that release was created. There is no retroactive import, so a
-release cut before enabling needs a fresh release to get a DOI.
+Enable the repository in Zenodo **before** creating the release. Zenodo's own
+help pages do not state whether it imports releases that already existed when
+the repository was enabled, and we have not tested it, so treat that as unknown.
+Enabling first is safe under either answer and costs nothing, whereas enabling
+afterwards may need a throwaway version bump to trigger an archive.
 
 ## Pull requests
 
