@@ -123,6 +123,25 @@ following [Keep a Changelog](https://keepachangelog.com/). Describe what was
 wrong and how you measured it, not only what changed. Releases follow
 [Semantic Versioning](https://semver.org/).
 
+## Cutting a release
+
+The version number appears in three files and they must agree:
+`pyproject.toml`, `CITATION.cff` and `.zenodo.json`.
+
+`.zenodo.json` is the one that is easy to forget, and forgetting it is silent.
+Zenodo resolves a release's metadata in priority order: `.zenodo.json` first,
+then `CITATION.cff`, then the licence GitHub detects, then a Zenodo default.
+Because `.zenodo.json` exists here, **`CITATION.cff` is ignored entirely** for
+the Zenodo record. It still drives GitHub's own citation box, so the two files
+have to be kept in step by hand. A stale `.zenodo.json` does not fail the
+release, it just archives the wrong version number under a new DOI.
+
+Enable the repository in Zenodo **before** creating the release. Zenodo's own
+help pages do not state whether it imports releases that already existed when
+the repository was enabled, and we have not tested it, so treat that as unknown.
+Enabling first is safe under either answer and costs nothing, whereas enabling
+afterwards may need a throwaway version bump to trigger an archive.
+
 ## Pull requests
 
 - Keep each pull request to one change.
