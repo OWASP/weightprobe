@@ -48,7 +48,21 @@ from weightprobe.pickle_deep import (
     PickleDeepReport, PickleFinding, scan_pickle_deep, detect_format,
 )
 
-__version__ = "0.4.0"
+# Derived from installed package metadata so that pyproject.toml is the single
+# source of truth. A hardcoded copy here is a second place to forget: 0.4.1
+# shipped with metadata reading 0.4.1 and this constant still reading 0.4.0,
+# which signing.py then embedded into signed manifests and the AI BOM as the
+# producing tool version. A wrong provenance string in an attestation artifact
+# is a defect in the thing this package exists to provide.
+#
+# The not-installed case is reported by name rather than papered over with a
+# plausible-looking number, because a manifest claiming to come from an unknown
+# build is honest and one claiming the wrong version is not.
+try:
+    from importlib.metadata import version as _pkg_version, PackageNotFoundError
+    __version__ = _pkg_version("weightprobe")
+except PackageNotFoundError:
+    __version__ = "0.0.0+unknown"
 
 __all__ = [
     "compute_hash",

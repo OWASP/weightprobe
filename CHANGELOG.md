@@ -4,11 +4,38 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-19
+
+### Fixed
+
+- **`weightprobe --version` reported `0.4.0` on a 0.4.1 install.** `__version__`
+  was a hardcoded constant in `src/weightprobe/__init__.py` and 0.4.1 bumped only
+  `pyproject.toml`, so the two disagreed. This was not cosmetic: `signing.py`
+  embeds `__version__` in signed manifests (`weightprobe_version`) and in the AI
+  BOM (`weightprobe.version`), so a 0.4.1 install attested artifacts as having
+  been produced by 0.4.0. A provenance field that names the wrong producing tool
+  is a defect in exactly what this package exists to provide. Caught by running
+  the CLI after installing from PyPI, not by any test.
+- `__version__` is now derived from installed package metadata via
+  `importlib.metadata`, making `pyproject.toml` the single source of truth. When
+  the package is not installed, the version reads `0.0.0+unknown` rather than a
+  plausible-looking number, so a manifest from an uninstalled source tree says so.
+
+### Known issue with 0.4.1
+
+0.4.1 is published and cannot be replaced, as PyPI does not permit reusing a
+version number. Anyone on 0.4.1 should upgrade: its licence metadata is correct,
+but anything it signed or inventoried records the producing version as 0.4.0.
+
 ## [0.4.1] - 2026-12-19
 
 No code changes. `src/` is byte-identical to 0.4.0. This release exists to carry
 the licence change and the community files, and to be the first version that
 `pip install weightprobe` serves under Apache-2.0.
+
+**That byte-identical `src/` is precisely how the 0.4.2 defect got in:** leaving
+the tree untouched also left the hardcoded `__version__` reading `0.4.0`. See
+0.4.2 above. "No code changes" was offered as a reassurance and was the bug.
 
 ### Changed
 
