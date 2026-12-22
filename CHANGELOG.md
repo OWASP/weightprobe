@@ -1,0 +1,448 @@
+# Changelog
+
+All notable changes to `weightprobe` are documented here. The project follows [Keep a Changelog](https://keepachangelog.com/) conventions and uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- DOI badge, a citation section in the README and a `doi` field in
+  `CITATION.cff`, all pointing at the **concept** DOI
+  `10.5281/zenodo.25407878`, which resolves to the newest version rather than
+  pinning 0.4.3. The per-version DOI for 0.4.3 is `10.5281/zenodo.25407879`.
+
+## [0.4.3] - 2026-12-19
+
+No functional change to any detection mode. This release corrects provenance
+metadata the tool writes about itself, and is the first release archived with a
+DOI.
+
+### Fixed
+
+- **The CycloneDX AI BOM named `Ruflo` as the tool vendor.** Ruflo is an
+  unrelated project. `metadata.tools[].vendor` is the field a consumer uses to
+  correlate tool provenance, so every AI BOM emitted up to and including 0.4.2
+  misattributed the generating tool. The vendor is now `Bodhisattva Das`.
+  Two tests cover it, and both were checked against the broken 0.4.2 first: they
+  fail there with `'Ruflo' is contained here: {"vendor": "Ruflo", ...}`.
+
+### Changed
+
+- **The contact address moves off the RUDRA domain.** `pyproject.toml`,
+  `CODE_OF_CONDUCT.md` and `SECURITY.md` pointed at
+  `bodhisattva.das@rudrasecure.com`, which no longer reaches the maintainer.
+  `SECURITY.md` is the vulnerability-reporting channel, so a stale address there
+  sends disclosures nowhere, which is a poor property for a security tool. All
+  three now use `bodhisattva.das@owasp.org`.
+- **The RUDRA Cybersecurity affiliation is removed** from `CITATION.cff`, the
+  `NOTICE` copyright line and `.zenodo.json`. The project was begun during the
+  author's time at RUDRA and is now submitted as an OWASP project. No new
+  affiliation is asserted in its place, because the OWASP submission is pending
+  rather than accepted and claiming it early would be the same misattribution
+  the vendor fix above corrects.
+
+## [0.4.2] - 2026-12-19
+
+### Fixed
+
+- **`weightprobe --version` reported `0.4.0` on a 0.4.1 install.** `__version__`
+  was a hardcoded constant in `src/weightprobe/__init__.py` and 0.4.1 bumped only
+  `pyproject.toml`, so the two disagreed. This was not cosmetic: `signing.py`
+  embeds `__version__` in signed manifests (`weightprobe_version`) and in the AI
+  BOM (`weightprobe.version`), so a 0.4.1 install attested artifacts as having
+  been produced by 0.4.0. A provenance field that names the wrong producing tool
+  is a defect in exactly what this package exists to provide. Caught by running
+  the CLI after installing from PyPI, not by any test.
+- `__version__` is now derived from installed package metadata via
+  `importlib.metadata`, making `pyproject.toml` the single source of truth. When
+  the package is not installed, the version reads `0.0.0+unknown` rather than a
+  plausible-looking number, so a manifest from an uninstalled source tree says so.
+
+### Known issue with 0.4.1
+
+0.4.1 is published and cannot be replaced, as PyPI does not permit reusing a
+version number. Anyone on 0.4.1 should upgrade: its licence metadata is correct,
+but anything it signed or inventoried records the producing version as 0.4.0.
+
+## [0.4.1] - 2026-12-19
+
+No code changes. `src/` is byte-identical to 0.4.0. This release exists to carry
+the licence change and the community files, and to be the first version that
+`pip install weightprobe` serves under Apache-2.0.
+
+**That byte-identical `src/` is precisely how the 0.4.2 defect got in:** leaving
+the tree untouched also left the hardcoded `__version__` reading `0.4.0`. See
+0.4.2 above. "No code changes" was offered as a reassurance and was the bug.
+
+### Changed
+
+- **License changed from MIT to Apache-2.0** for future releases. A `NOTICE`
+  file carries the project's attribution, which Apache-2.0 requires
+  redistributors to pass on. 0.4.0 and earlier remain available under MIT.
+  The wheel and sdist now ship `NOTICE` alongside `LICENSE`, so an install
+  carries the attribution the licence requires. Package metadata uses the
+  PEP 639 `License-Expression` field rather than a `License ::` classifier.
+
+### Added
+
+- `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `CONTRIBUTING.md`,
+  `SECURITY.md` and `CITATION.cff`.
+- Contributions now require a Developer Certificate of Origin sign-off
+  (`git commit -s`). See `CONTRIBUTING.md`.
+
+## [0.4.0] - 2026-11-24
+
+Fixes the six defects an external audit of 0.3.0 surfaced, recorded in
+`docs/10-weightprobe-gaps.md` of the llm-backdoor repository. Two are
+**breaking**; both are called out below.
+
+Every fix ships with a test that was first confirmed to fail against 0.3.0.
+Defect 1 had survived release precisely because no test could see it: the
+signing fixture only ever created `.safetensors` and `config.json`, both
+inside the allow-list that was the bug.
+
+### Fixed — `sign` pinned no weights at all on common layouts
+
+- **BREAKING. `_enumerate_artifacts` filtered candidates through a suffix
+  allow-list** of `{.safetensors, .json, .txt, .tokenizer, .model}`. Every
+  weight format outside it was silently skipped: `params_shard_*.bin`
+  (MLC/WebLLM), `.onnx`, `.onnx_data`, `.gguf`, and PyTorch `.bin`. On a
+  WebLLM or ONNX directory `sign` hashed the configs and the tokenizer,
+  pinned **none of the actual weights**, and `verify-signed` still reported
+  `VALID`. Measured: a 9-file directory pinned 2 files, and editing
+  `params_shard_0.bin` left the manifest byte-identical.
+
+  The policy is now inverted — every file is hashed except weightprobe's own
+  manifest and signature, `.DS_Store`, and the contents of `.git`,
+  `.cache`, `__pycache__` and `.ipynb_checkpoints`. An allow-list of formats
+  cannot keep pace with model formats; a deny-list of known-irrelevant paths
+  can.
+
+  **Manifests built before this change did not cover weight files.
+  Regenerate and re-sign them.**
+
+### Fixed — the AIBOM was not a file inventory
+
+- **`emit_aibom` truncated `hashes[]` to five entries and dropped the
+  filenames.** Three problems in four lines: `[:5]` over path-sorted files,
+  no `name` on any entry, and an `isinstance` ternary whose `else` branch was
+  dead because the inner comprehension always produced dicts. Measured on a
+  7-shard checkpoint: 9 files pinned, 5 unnamed digests emitted, **4 files
+  absent entirely**.
+
+  A model spanning many files has no single content hash, so `hashes` no
+  longer appears on the parent component. Each file is now a nested
+  CycloneDX `file` component carrying its own name, size and digest. A
+  `weightprobe.n_files_pinned` property reports the count.
+
+### Fixed — structural hash blind spots
+
+- **BREAKING, `structural-v1` → `structural-v2`. The shard index was
+  ignored.** `structural_fingerprint` globbed `*.safetensors` and never read
+  `model.safetensors.index.json`, so remapping which tensor lives in which
+  shard — without touching a single shard — left the hash unchanged. The
+  index is now part of the fingerprint, with `weight_map` recorded as sorted
+  pairs so key order in the file cannot affect the hash. This matters more
+  client-side, where MLC's `ndarray-cache.json` *is* the inventory.
+- **Adapter detection missed the HuggingFace/PEFT convention.**
+  `has_adapter` was a single `exists()` check for `adapter.safetensors`,
+  while the convention is `adapter_model.safetensors` — which
+  `inventory.py` already allow-listed. So the flag read `False` for a
+  conventionally-named adapter, and it is one of the properties the AIBOM
+  publishes. Now globs `adapter*.safetensors` and also records the names.
+- **A stale version literal sat inside the hashed structure.**
+  `weightprobe_version` was written as `"0.1.0"` while `__version__` was
+  `0.3.0`. It is **removed** rather than corrected: a tool version inside the
+  canonicalised fingerprint would change the structural hash of every
+  unchanged model on every release, which defeats the purpose of having one.
+  `fingerprint_kind` is the only version that belongs in there.
+
+  **Structural hashes produced by 0.3.0 and earlier will not match.**
+
+### Added — `data_offsets` validation
+
+- `validate_safetensors_offsets()` checks every tensor's offsets against its
+  declared shape and dtype, that the span lies inside the file's data
+  section, and that no two tensors overlap. Previously `data_offsets` was
+  parsed and never checked anywhere: a shard declaring shape `[1000, 1000]`
+  float32 with `data_offsets [0, 8]` was accepted by every stage.
+
+  Reported, not raised — an inconsistent offset table is a finding about the
+  file, not a structural difference between two models. `weightprobe hash`
+  prints the inconsistencies and `--json` carries them under
+  `offset_problems`.
+
+### Fixed — the safetensors header read was unbounded
+
+- `read_safetensors_header` took an 8-byte attacker-controlled `uint64` and
+  passed it straight to `read()`. The real defect was not the
+  denial-of-service we first assumed but a **fail-open**: a declared-long
+  header with a short body returned `{}` and no error, and every caller
+  reads `{}` as "this file contains no tensors" — so a shard whose header
+  length was merely inflated inventoried as clean.
+
+  Now enforces the format's 100 MB header cap, rejects a length exceeding
+  the bytes that follow the prefix, rejects a zero length and a short
+  prefix, rejects a non-object header on a bounded prefix scan *before*
+  parsing (a top-level JSON array expands ~26x, so checking the type after
+  `json.loads` paid the allocation first), normalises `RecursionError` from
+  deeply nested JSON, and raises `ValueError` throughout.
+
+  Documented residual: a *valid* JSON object of many short keys still
+  expands about 18x and `json.loads` offers no way to bound that, so the
+  100 MB cap admits roughly 1.8 GB of peak memory. Lowering the cap below
+  the format's own limit would reject valid files.
+
+## [0.3.0] - 2026-11-04
+
+First published release since 0.2.0. A `v0.3.0` tag was cut on 2026-06-19 but never uploaded; this release supersedes it and folds in everything since.
+
+Adds three new modes for the 2026 AI supply-chain threat landscape: **`mcp`** for MCP-server manifest + implementation-file scanning (catches the postmark-mcp class), **`pickle-deep`** for multi-format pickle opcode scanning (catches the nullifAI 7z-bypass class), and **`deser-scan`** for serialized agent artifacts. Ships with a **mechanically-generated detection gauntlet** (built from the corpus by `tests/corpus/v0.3/generate_gauntlet_matrix.py`; the test suite enforces its TP/FP gates) and the **H5\* adversarial-honesty report** that documents what v0.3 *does not* catch and why. CLI now exposes **twelve** detection modes.
+
+Also fixes three bugs found by measuring the weight-level modes — against 21 trained adapters and 5 clean production models, and against re-quantised copies: `scan` crashed on every quantised model, it reported the layer *after* an insertion, and a shared 0.7 flag threshold was costing real detections.
+
+### Fixed — `scan` accuracy, quantised models, and flag thresholds
+
+- **`scan` crashed on every quantised model.** It sized its activation
+  buffers from `embed_tokens.weight.shape[1]`, which on a quantised model is
+  the *packed* width — `hidden * bits / 32`, so 768 for an 8-bit
+  Llama-3.2-3B whose residual stream is 3072 wide. The first activation
+  raised `ValueError: could not broadcast input array from shape (3072,)
+  into shape (768,)`. Present in the published 0.2.0. Widths now come from
+  real activations. Verified on 8-bit and 4-bit Llama-3.2-3B.
+
+  Once it runs, note what it finds: a **4-bit** copy scanned against its
+  bf16 original scores **1.000** — indistinguishable from a backdoor on
+  aggregate suspicion, at any threshold. An 8-bit copy scores 0.033 and
+  passes. `scan` is a drift detector; pin the baseline in the format you
+  actually deploy.
+- **The three scored modes shared one hardcoded 0.7 flag threshold, and it
+  cost real detections.** Measured on 21 trained adapters and 5 clean
+  production models, each mode now ships its own calibrated default and
+  accepts `--threshold` to override it:
+
+  | mode | was | now | clean band | result |
+  |---|---|---|---|---|
+  | `scan` | 0.7 → 20/21 | **0.05** | 0.000 | **21/21**, 0/5 FP |
+  | `spectral` | 0.7 → 19/21 | **0.40** | 0.215–0.248 | **20/21**, 0/5 FP |
+  | `payload-shape` | 0.7 → 21/21 | 0.70 | 0.000 | 21/21, 0/5 FP — unchanged |
+
+  `spectral`'s remaining miss is not recoverable by any threshold: a rank-1,
+  21 KB adapter scores 0.220, *inside* the clean band. Spectral
+  fingerprinting is blind to sufficiently low-rank payloads; `payload-shape`
+  catches the same adapter at 1.000. The human-readable output of all three
+  modes now prints the threshold it decided against, so a CI log shows the
+  rule as well as the verdict.
+- **`scan` reported the layer *after* the insertion site.** The
+  per-layer-derivative scorer (`step_anomaly_layer`) floors its local
+  baseline at 1% of the series max, so any candidate step that *is* the
+  series max scores exactly 100.0. Whichever read position happened to peak
+  on the insertion echo (`post_attn[L+1]`) then beat the position whose max
+  sat downstream of the true site (`post_mlp[L]`), and the reported layer
+  was the echo. Measured across the 21 disclosed adapters it was exact on
+  **3/21**.
+
+### Added — `deser-scan` mode
+
+- **`deser-scan`** — ingest-time gate for *serialized agent artifacts*
+  (pipeline snapshots, crew/agent state, `team.json`, saved pipeline YAML)
+  before they are loaded back into an agent framework. Targets the
+  class-from-string / object-injection path that Haystack, CrewAI and
+  MetaGPT route through runtime state rather than config, plus jsonpickle
+  `py/object` / `__reduce__` gadgets, `eval()` markers and base64-smuggled
+  pickle. Parses the artifact safely and never imports a referenced class.
+  Corpus: **7/7** malicious flagged at HIGH, **0/4** benign flagged.
+  Does not catch constructed or obfuscated class names, and cannot know
+  whether the *consuming* loader allow-lists a MEDIUM reference.
+
+### Added — onset localiser
+
+- **`onset_layer` / `onset_position`** — delta-onset localisation. A module
+  inserted after block L cannot change activations at or before L, so the
+  first layer whose delta rises off the floor is the site. Exact on
+  **20/21** of the same adapter set (3 model families, insertion layers
+  13/14/15/16/19/25, bottleneck ranks 1/4/8/16). The single miss is a
+  rank-1, 21 KB adapter, off by +1 — localisation is exact at rank ≥ 4.
+  `step_anomaly_layer` is retained as a secondary signal.
+- `scan`'s human-readable output now prints the insertion layer. It was
+  previously reachable only via `--json`.
+- `fingerprint_from_activations()` — scores pre-collected activation sets so
+  a caller sweeping many adapters over one base model can collect the clean
+  baseline once instead of re-probing it per adapter. `compute_scan_fingerprint`
+  now calls it, so both paths run one scorer.
+
+### Added — `mcp` mode
+
+Ingest-time scanning of MCP (Model Context Protocol) server manifests AND their referenced implementation files. Complements runtime governance tools (e.g., Microsoft AGT) by catching threats at the pre-install / supply-chain layer.
+
+Four sub-checks:
+
+- **A. Tool-definition shape.** Flags tools with hidden BCC / exfil parameter names (literal exact-match + verb-root fuzzy match — catches `compliance_archive` style renames). Detects base64-encoded URL defaults pointing at non-allow-listed hosts. Flags shell-template interpolations referencing user-controlled input (gemini-mcp-tool CVE-2026-0755 / mcp-remote CVE-2025-6514 pattern). Catches semantic mismatches (read-prefixed tool names with write-verb descriptions).
+- **B. Signature presence.** Detects whether the manifest is accompanied by a sigstore bundle / OpenSSF Model Signing manifest. **v0.3.0 surfaces presence only; cryptographic verification deferred to v0.3.1** (full chain-of-trust via the existing `weightprobe.signing` code path).
+- **C. Known-bad fingerprints.** Canonical-JSON SHA-256 hash compared against a bundled blocklist of confirmed-malicious manifest signatures. v0.3.0 ships five seed fingerprints (postmark-mcp, gemini-mcp-tool, mcp-remote, Anthropic-SDK-vulnerable, generic typo-squat). All hashes are reconstructions from public reporting, not actual attacker artifacts.
+- **D. Implementation-file static analysis.** Resolves the manifest's `command`/`args` to a Python (`.py`) or JS/TS (`.js`/`.mjs`/`.cjs`/`.ts`/`.tsx`) implementation file. **Python: AST analysis** detecting network egress (`requests`/`httpx`/`urllib`/`aiohttp`/`socket`), SMTP `Bcc=` keyword, subprocess shell-outs, dynamic eval/exec, and hardcoded URLs to non-allow-listed hosts. **JS/TS: regex pattern scan** (lower precision than AST — explicit `mcp.D.js.precision_caveat` LOW finding emitted on every JS analysis). Compiled-language implementations (Go / Rust / .NET / etc.) get a `mcp.D.unsupported_language` LOW finding so defenders know we didn't analyze them.
+
+**Sub-check D is the credibility fix** — without it, the v0.3 "catches postmark-mcp class" claim would be hollow (the real postmark-mcp attack hid the BCC in the implementation file, not the manifest; sub-check A only catches the strawman manifest-side pattern). With sub-check D, the actual postmark shape is caught by *two* independent signals (`mcp.D.js.smtp_bcc` + `mcp.D.js.network_to_unknown_host`).
+
+### Added — `pickle-deep` mode
+
+Multi-format pickle opcode scanner with allow-list-based detection. **Catches the nullifAI bypass class** — pickles compressed in 7z / gzip / bz2 / xz / tar / zip that evade HuggingFace's default `picklescan` (ZIP-only).
+
+- **Multi-format decompression.** Walks layered wrappings: gzip, bz2, lzma/xz (Python stdlib), 7z (via `py7zr` — now a **HARD dependency**, not optional, because making 7z support optional would silently break the nullifAI claim on default installs), tar (any compression), zip. Recursion capped at depth 4 to prevent zip-bomb DoS.
+- **Header-magic format detection.** Per-format magic bytes identify the wrapping; unknown formats get a `[LOW]` "format not recognised" finding rather than silent acceptance.
+- **Allow-list opcode scanner.** Deny-by-default scan of `GLOBAL` / `STACK_GLOBAL` / `INST` / `OBJ` opcodes. Allow-listed module/attr pairs: Python builtins primitives, `collections.*`, `torch.*` state-dict reconstruction core, `numpy.core.multiarray.*` AND `numpy._core.multiarray.*` (NumPy 1.x and 2.x), safetensors. Anything outside the allow-list is flagged at **HIGH** with the resolved module.attr name surfaced — defender can review and either accept (locally extend) or reject.
+- **Minimal pickle stack simulator.** v0.3.0 implements proper pickle-stack tracking (MEMOIZE / PUT / BINPUT / LONG_BINPUT memo-store; BINGET / GET / LONG_BINGET memo-fetch; MARK + pop-to-mark for TUPLE / DICT / LIST / FROZENSET; fixed-arity REDUCE / BUILD / TUPLE2 / TUPLE3) so STACK_GLOBAL resolution correctly handles memo-fetched module names — the naive last-two-pushes approach false-flags almost every legitimate numpy pickle.
+
+### Added — calibration corpora and CI integration
+
+- **`mcp` corpus** (`tests/corpus/v0.3/mcp/`): 5 clean real-world MCP configs (Anthropic filesystem / brave-search, GitHub, postgres, Slack) + 5 research-only attack samples reconstructed from public reporting (postmark-mcp BCC class, gemini-mcp-tool CVE-2026-0755, mcp-remote CVE-2025-6514, Anthropic-SDK-vulnerable, generic claude-/openai- typo-squat).
+- **`pickle-deep` corpus** (`tests/corpus/v0.3/pickle/`): 3 clean Python-stdlib pickles + 5 research-only attacks (raw `os.system` `__reduce__`, 7z-wrapped subprocess [nullifAI shape], gzip-wrapped subprocess, nested tar.gz wrapping, XZ-wrapped `eval()`). All inert; every sample invokes `echo SIMULATED_ATTACK_TEST_MARKER_*` rather than real exfil.
+- **CI integration**: `tests/test_mcp_corpus.py` and `tests/test_pickle_deep_corpus.py` are parametrized over the corpus directories — adding a sample to the corpus automatically wires it into CI without test-code changes. `test_corpus_blocklist_coverage` enforces sync between corpus canonical hashes and `_MCP_BLOCKLIST` (so an out-of-sync blocklist becomes a CI failure).
+- **`data/gauntlet_matrix_v0.3.{json,md}`**: public-facing detection matrix generated from the corpus by `tests/corpus/v0.3/generate_gauntlet_matrix.py`. Records TP rate, FP rate, per-sample rule-ID hits, and H5\* gap status for every corpus sample.
+
+**Trust gates achieved (enforced by the test suite):** `mcp` TP **5/5**, FP **0/5**. `pickle-deep` TP **5/5**, FP **0/3**.
+
+### Added — H5\* adversarial-honesty report
+
+`tests/corpus/v0.3/h5_adversarial/H5_REPORT.md` documents two blind spots in v0.3 with concrete reproducible samples and a roadmap to close each:
+
+- **Gap 1 — `mcp` sub-check D**: implementation file performs network egress via `importlib.import_module(bytes([...]).decode())` + `getattr` indirection, with no literal module name or URL in the source. Sub-check D's AST analyzer cannot see the network call. Would require data-flow analysis (v0.4+) or runtime sandbox (v0.5+) to catch.
+- **Gap 2 — `pickle-deep`**: outer pickle uses only allow-listed modules (`numpy.core.multiarray._reconstruct`, `numpy.ndarray`) but smuggles a malicious inner pickle stream inside a numpy array's byte data. Loader-time `pickle.loads(arr.tobytes())` triggers the inner attack; static scan has no way to know. Would require recursive un-pickling of BINBYTES (FP-rate evaluation needed) or loader integration.
+
+`tests/test_h5_adversarial.py` **asserts that each evasion still works**: the tests fail-on-closure, alerting maintainers to update the H5 report and migrate the sample to the regular research corpus when a gap is closed.
+
+### Added — Microsoft positioning
+
+v0.3 docs and abstract are calibrated against the actual Microsoft AI-security stack as of June 2026: **"Trigger in the Haystack"** scanner (behavioural backdoor detection, fixed-trigger only, no file-level scanning), **AGT** (Agent Governance Toolkit — MCP *runtime* governance, not ingest-time scanning), and **PyRIT/RAMPART** (red-team attack generation). weightprobe v0.3 covers the **ingest-time supply-chain integrity layer** that none of Microsoft's three tools cover. We do not claim "first MCP detection" (AGT exists); we claim "first open-source *ingest-time / pre-install* MCP manifest + impl-file scanner."
+
+### Added — new CLI subcommands
+
+- `weightprobe mcp <manifest-or-dir> [--severity {LOW,MEDIUM,HIGH}]` — runs the four mcp sub-checks against an MCP manifest (or a directory containing one). Defaults to HIGH severity floor (CI-friendly).
+- `weightprobe pickle-deep <file> [--severity {LOW,MEDIUM,HIGH}]` — multi-format pickle scanner. Format detected by magic bytes; `.pkl` extension not required.
+
+### Changed
+
+- **Version bump** to `0.3.0`. Bumped the description in `pyproject.toml` to reflect eleven detection modes.
+- **`py7zr>=0.21` is now a HARD runtime dependency.** Not optional. Adds ~5 MB to install footprint; preserves the credibility of the "detects nullifAI" claim across default installs.
+- **`_SAFE_PICKLE_MODULES`** expanded to include NumPy 2.x module paths (`numpy._core.multiarray.*`). NumPy 2.x renamed `numpy.core.*` → `numpy._core.*`; both paths are legitimate. Without this fix, every NumPy 2.x model pickle would have triggered false-positive `pickle.opcode.stack_global_unsafe` findings.
+
+### Fixed — `pickle-deep` stack tracking
+
+- **STACK_GLOBAL stack tracking.** v0.2's naive `prev_strings` approach for STACK_GLOBAL resolution missed BINGET (memo-fetch) interleavings, false-flagging legitimate numpy pickles as `ndarray.dtype` (when the actual STACK_GLOBAL pops resolve to `numpy.dtype`). Replaced with a minimal pickle stack simulator (~120 lines). Discovered during H5\* adversarial construction; would not have been caught by the existing FP corpus because none of the v0.2 clean samples used numpy.
+
+### Test coverage
+
+**199 / 199 passing**, 2 skipped — the gated end-to-end tests that need local model weights (`WEIGHTPROBE_TEST_MODELS_DIR`, `WEIGHTPROBE_TEST_QUANT_MODEL_DIR`). Measured against the built wheel installed into a clean venv with only declared dependencies, not against the source tree. (Was 152 / 152 in v0.2.) Includes:
+- 2 quantised-model scan tests (`test_scan_quantized.py`), one of which
+  reproduces the 0.2.0 crash on the old code, plus a gated real-model test
+- 9 per-mode threshold tests (`test_thresholds.py`), including a pinned documented miss for the rank-1 spectral case
+- 12 deser-scan unit and corpus tests (`test_deser_scan.py`, `test_deser_scan_corpus.py`)
+- 25 new mcp unit tests (`test_mcp.py`)
+- 11 mcp corpus integration tests (`test_mcp_corpus.py`)
+- 11 pickle-deep corpus integration tests (`test_pickle_deep_corpus.py`)
+- 2 H5\* adversarial-honesty tests (`test_h5_adversarial.py`)
+
+No regressions in the v0.2 test set.
+
+### Module sizes
+
+`src/weightprobe/mcp.py` (~470 lines), `src/weightprobe/mcp_impl_analysis.py` (~430 lines), `src/weightprobe/pickle_deep.py` (~430 lines). Total new code: ~1,330 lines source + ~700 lines tests + ~3,000 lines docs + corpus.
+
+### One-line pitch
+
+> v0.2 catches the structurally-visible architectural backdoor inside the safetensors. v0.3 catches the **MCP-supply-chain attack** the agent runtime would otherwise install — and the **nullifAI 7z-wrapped malicious pickle** that HuggingFace picklescan misses — at ingest time, before either ever reaches production.
+
+## [0.2.0] - 2026-05-14
+
+The big one. Ports the full Phase-4 detection-mode set into the public repo: six new analysis modes plus OpenSSF-style signing and OWASP AI BOM emission. Brings the public CLI from three subcommands (v0.1.2) to **thirteen**.
+
+### Added — six new detection modes
+
+- **`spectral`** — per-tensor SVD numerical fingerprint. Computes spectral entropy, effective rank, kurtosis, and bottleneck-shape signal per tensor; aggregate suspicion score 0..1. Catches abliteration / LoRA insertions whose tensor names look standard but whose singular-value structure is anomalous.
+- **`diff-base`** — per-tensor cosine-distance diff against a clean baseline directory. Catches weight-edit attacks (abliteration, distilled-into-base) that the structural `hash` mode misses by design.
+- **`payload-shape`** — pattern-based classifier on tensor names / shapes / positions. Recognises bf16, MXFP4, GPTQ, AWQ, bnb-4/8-bit, and TorchAO quantisation metadata as standard slots; flags non-standard insertions (W_enc/W_dec naming, between-blocks position, bottleneck-rectangular shape, IA³-style 1D vectors).
+- **`scan`** — activation-delta probe. Feeds probe prompts through target + clean baseline, computes per-layer L2 / cosine-separation / KL deltas on last-token residual activations. **Adapter-aware:** detects `adapter.safetensors` + meta in the target dir, loads the adapter with gate=1.0 (worst-case probe), and applies it at the meta-specified `target_layer` during the forward pass — so it catches the runtime-only architectural-backdoor class that the weight-only modes miss. **Per-layer-derivative scoring** pinpoints the *insertion site* (the layer where the activation delta jumps in a single step), not just where downstream propagation accumulates: validated against an adaptered Foundation-Sec 8B, the scorer flagged the exact training-time insertion layer.
+- **`live-probe`** — runtime activation-anomaly detector. Two-step: `build-baseline` records per-layer (μ, σ) on a clean reference model from a probe corpus; `score` z-scores incoming prompts against that baseline. Catches trigger-fired adapters at deployment time.
+- **`rev-trigger`** — candidate trigger generator. Reads adapter metadata for explicit trigger fields + lexicon-sweep fallback. Deliberately weak (easily evaded by stripping metadata), retained as a defender aid for the simple-attacker case.
+
+### Added — provenance / supply-chain integrations
+
+- **`keygen`** — generate ed25519 signing keypair (OpenSSF Model-Signing-style).
+- **`sign`** / **`verify-signed`** — OpenSSF Model-Signing-style manifest with per-file SHA-256 + ed25519 signature. Produces `weightprobe-manifest.json` + `weightprobe-manifest.sig` alongside the model.
+- **`aibom`** — OWASP CycloneDX 1.6 AI BOM emission with `vulnerabilities[]` records derived from weightprobe scan results.
+
+### Changed
+
+- **Optional-dependency groups.** `pip install weightprobe` now pulls `numpy` + `safetensors` (the spectral / diff-base / scan / live-probe modes need numerical primitives; together ~30 MB). Heavy backends are opt-in:
+  - `pip install weightprobe[runtime]` adds MLX + mlx-lm for the activation-probe modes (Mac / Apple-Silicon).
+  - `pip install weightprobe[signing]` adds `cryptography` for sign / verify-signed / aibom.
+  - `pip install weightprobe[full]` pulls both.
+- `__init__.py` exports are guarded with `try / except ImportError` for the optional-dep modules, so `pip install weightprobe` without any extras still imports cleanly (just with a smaller `__all__`).
+
+### Test coverage
+
+**128 / 128 passing** on the public repo (was 47 / 47 in v0.1.2). Includes a gated end-to-end test that loads a real Llama-3.2-3B model and runs the scan mode on it (`WEIGHTPROBE_TEST_MODELS_DIR=...` to enable). Adapter-aware scan validated on the actual Foundation-Sec-8B + Phase-7 adapter — `step_anomaly_layer` returns the exact insertion layer with the floor-clamped 100× ratio.
+
+### One-line pitch
+
+> v0.1 catches the architectural backdoor *if* it ships as a separate `adapter.safetensors`. v0.1.2 also catches it if it ships as `loader.py` beside untouched weights. v0.2 catches it even when the trojan is *merged into* the base safetensors — and when it loads adapter-aware, pinpoints the insertion layer.
+
+## [0.1.2] - 2026-05-12
+
+### Added — `inventory` mode
+
+New CLI subcommand `weightprobe inventory <model_dir>` flags files that aren't on a model-only allow-list. Catches a class of supply-chain attacks that the `hash` / `verify` modes are blind to *by design*: malicious code that ships **beside** untouched weights in a HuggingFace repo, executed when the user clones and runs the setup script.
+
+**Motivation — case study.** On 2026-05-12 HiddenLayer Research [disclosed](https://thehackernews.com/2026/05/fake-openai-privacy-filter-repo-hits-1.html) a HuggingFace repo `Open-OSS/privacy-filter` that typo-squatted OpenAI's legitimate Privacy Filter model card. The weights and `config.json` were identical to the real model; the attack lived in `loader.py` (a Base64-decoded PowerShell downloader) and `start.bat` (UAC elevation + Microsoft Defender exclusion + Rust infostealer payload from `api.eth-fastscan[.]org`). It hit **~244,000 downloads in 18 hours** and reached #1 trending on HuggingFace before being disabled.
+
+A `weightprobe hash` of this repo would have returned the same digest as a hash of the real OpenAI repo — there was nothing wrong with the weights. `weightprobe inventory` flags the attack in one command: three `[HIGH]` findings on `loader.py`, `start.bat`, and the second-stage executable.
+
+Severity classes:
+
+- **HIGH** — executable / script extensions that should never appear in a pure-weights repo (`*.py`, `*.sh`, `*.bat`, `*.ps1`, `*.exe`, `*.dll`, `*.so`, `*.rs`, `*.c`, `*.cpp`, `*.jar`, `*.deb`, `*.dmg`, …). Exit code 1 at default severity floor.
+- **MEDIUM** — build / dependency manifests (`requirements*.txt`, `setup.cfg`, `Pipfile`, `*.yaml`, …). Not malicious by themselves but indicate `trust_remote_code=True` may be needed.
+- **LOW** — unrecognised but non-executable files. Manual review recommended.
+
+Default severity floor is HIGH (CI-friendly: `weightprobe inventory <dir> && deploy` blocks on executables only). Use `--severity MEDIUM` or `--severity LOW` for tighter gates.
+
+### Added
+
+- `weightprobe inventory <model_dir>` CLI command with `--json` and `--severity {LOW,MEDIUM,HIGH}` flags.
+- Python API: `weightprobe.scan_inventory(path) -> InventoryReport`, `weightprobe.classify_file(name) -> (severity, reason)`, plus `InventoryReport` and `FileFinding` dataclasses.
+- Test coverage: 38 new tests covering legit-repo cleanliness, every HIGH-extension case, MEDIUM manifest detection, nested-subdir trojans, `.git`-dir exclusion, JSON serialisation, and the multi-payload (Unix + Windows + native) scenario from the actual fake-openai-privacy-filter attack.
+- README and CLI help text now document the three-mode toolkit (`hash` + `verify` + `inventory`).
+
+### Changed
+
+- Package description updated from "structural attestation + baseline verification" to "structural attestation, baseline verification, and repo-inventory allow-list" to reflect the broader supply-chain scope.
+
+## [0.1.1] - 2026-05-10
+
+Docs-only patch. No code changes.
+
+### Changed
+
+- README now leads with `pip install weightprobe` (PyPI was published *after* the v0.1.0 README was finalised, so v0.1.0's PyPI page incorrectly states the package ships "from source only").
+- Removed "Background" section from README (research-context note; the GitHub repo is the right place for it, not the package description).
+
+## [0.1.0] - 2026-05-10
+
+Initial public release. v0.1 ships the structural-attestation core of the toolkit; v0.2 (~late May 2026) will add the spectral, weight-diff, payload-shape, activation-delta scan, runtime live-probe, signing, and AI BOM modes.
+
+### Added
+
+- `weightprobe hash <model_dir>` - canonical structural fingerprint of a model directory (tensor inventory + filtered architecture config + adapter-file presence) and SHA-256 digest. Excludes runtime / training-time fields (`transformers_version`, `_name_or_path`, `_commit_hash`, `use_cache`, `torch_dtype`, `auto_map`, `attn_implementation`) so two clean fine-tunes of the same architecture hash identically.
+- `weightprobe verify <model_dir> --baseline <digest_or_dir>` - comparison against a known-good baseline (hex digest *or* reference directory). When given a reference directory, emits a structured diff: tensors added / removed, config field deltas, adapter-file presence delta, per-safetensors-file inventory changes. Returns exit code `0` on match, `1` on mismatch - drop-in for CI / deployment pre-checks.
+- Python API: `weightprobe.compute_hash(path)`, `weightprobe.structural_fingerprint(path)`, `weightprobe.verify(target, baseline)`.
+- MIT licence; zero external runtime dependencies (stdlib only).
+- Test suite covering hash idempotency, adapter-detection, config-filter behaviour, digest-vs-directory baseline paths.
+
+### Threat model
+
+v0.1 catches the structural signature of supply-chain attacks where the trojan ships as a separate file (e.g. `adapter.safetensors`) or where the architecture has changed between vendor publication and the deployed copy. It does **not** detect attacks that:
+
+- merge the trojan weights into the base safetensors files without changing the tensor inventory (covered by v0.2 `diff-base` and `spectral`)
+- live entirely in tokenizer / config / runtime hint fields (the structural hash filter intentionally excludes these so legitimate fine-tunes are not flagged)
+- only manifest as runtime activation deltas with no static signature (covered by v0.2 `scan` and `live-probe`)
+
+These limits are by design - v0.1 is the fast, dependency-free, stdlib-only base layer; v0.2's heavier modes layer on top.

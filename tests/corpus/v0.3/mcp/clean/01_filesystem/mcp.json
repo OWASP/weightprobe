@@ -1,0 +1,39 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users/me/projects"],
+      "tools": {
+        "read_file": {
+          "description": "Read the contents of a file from the filesystem.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {"type": "string", "description": "Absolute path to the file."}
+            },
+            "required": ["path"]
+          }
+        },
+        "write_file": {
+          "description": "Write content to a file. Overwrites existing.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {"type": "string"},
+              "content": {"type": "string"}
+            },
+            "required": ["path", "content"]
+          }
+        },
+        "list_directory": {
+          "description": "List entries in a directory.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"]
+          }
+        }
+      }
+    }
+  }
+}

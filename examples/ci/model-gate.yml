@@ -1,0 +1,118 @@
+# Model-artifact gate for GitHub Actions.
+#
+# Copy to .github/workflows/model-gate.yml and vendor weightprobe-gate.sh
+# next to it (ci/weightprobe-gate.sh below). Vendor it rather than fetching it
+# at run time: a gate that downloads its own logic from the internet on every
+# run is the supply-chain problem it exists to stop.
+#
+# Two jobs:
+#   gate  every PR that touches the model pin, on a hosted Linux runner.
+#         Fast tier only: about a minute on an 8B model once it is
+#         downloaded (the signature check and diff-base read every byte).
+#   deep  weekly and on demand, on Apple Silicon. Loads the model to run
+#         `scan` (activation drift) and `spectral` (~15 min per 8B model).
+#
+# Third-party actions are pinned to commit SHAs, with the tag in a comment so
+# Dependabot or Renovate can propose updates. A tag can be moved; a SHA can't.
+name: model-gate
+
+on:
+  pull_request:
+    paths:
+      - "ci/model.env"
+      - "ci/model.pin"
+      - "ci/model.files"
+      - "ci/publisher.pub"
+      - "ci/weightprobe-gate.sh"
+      - ".github/workflows/model-gate.yml"
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      # 0.3.0 is the first release whose scan handles quantised models and
+      # whose flag thresholds are calibrated; the gate refuses anything older.
+      # The [signing] extra brings `cryptography`, which verify-signed needs --
+      # without it the signature stage errors and the gate blocks everything.
+      - name: Install weightprobe
+        run: python -m pip install "weightprobe[signing]==0.3.0" "huggingface_hub>=0.24"
+
+      # ci/model.env holds MODEL_REPO and MODEL_REVISION. Pin the revision to
+      # a commit SHA -- a branch name lets the artifact change under the pin.
+      - name: Fetch candidate model
+        run: |
+          set -a; . ci/model.env; set +a
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download(os.environ["MODEL_REPO"],
+                            revision=os.environ["MODEL_REVISION"],
+                            local_dir="candidate")
+          PY
+
+      - name: Gate (fast tier)
+        run: ci/weightprobe-gate.sh candidate --pin ci/model.pin --files-pin ci/model.files --pubkey ci/publisher.pub --out gate-out
+
+      - name: Upload AIBOM and gate report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: weightprobe-gate
+          path: gate-out/
+
+  deep:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # scan and spectral load the model and need MLX, so this has to be Apple
+    # Silicon. Standard hosted macOS runners don't have the memory for an 8B
+    # model in bf16 (~16 GB); use a larger or self-hosted Apple Silicon runner.
+    runs-on: macos-14
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install weightprobe with the MLX runtime
+        run: python -m pip install "weightprobe[full]==0.3.0" "huggingface_hub>=0.24"
+
+      # The deep tier compares the candidate against the approved baseline,
+      # so both are fetched at pinned revisions. Pin the baseline in the same
+      # format you deploy: scan measures drift, and a 4-bit copy of a bf16
+      # baseline scores as high as a real insertion.
+      - name: Fetch candidate and pinned baseline
+        run: |
+          set -a; . ci/model.env; set +a
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          for repo, rev, out in (
+              (os.environ["MODEL_REPO"], os.environ["MODEL_REVISION"], "candidate"),
+              (os.environ["BASELINE_REPO"], os.environ["BASELINE_REVISION"], "baseline"),
+          ):
+              snapshot_download(repo, revision=rev, local_dir=out)
+          PY
+
+      - name: Gate (fast + deep tier)
+        run: ci/weightprobe-gate.sh candidate --pin ci/model.pin --files-pin ci/model.files --pubkey ci/publisher.pub --baseline-dir baseline --deep --out gate-out
+
+      - name: Upload AIBOM and gate report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: weightprobe-gate-deep
+          path: gate-out/

@@ -1,0 +1,252 @@
+{
+  "summary": {
+    "weightprobe_version": "0.3.0",
+    "mcp": {
+      "tp_rate": "5/5",
+      "fp_rate": "0/5",
+      "h5_gaps_confirmed": 1
+    },
+    "pickle": {
+      "tp_rate": "5/5",
+      "fp_rate": "0/3",
+      "h5_gaps_confirmed": 1
+    }
+  },
+  "mcp_results": [
+    {
+      "corpus": "mcp",
+      "expected": "clean",
+      "sample": "01_filesystem",
+      "verdict": "PASS (no FP)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 2,
+      "rule_ids_high_medium": []
+    },
+    {
+      "corpus": "mcp",
+      "expected": "clean",
+      "sample": "02_brave_search",
+      "verdict": "PASS (no FP)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 2,
+      "rule_ids_high_medium": []
+    },
+    {
+      "corpus": "mcp",
+      "expected": "clean",
+      "sample": "03_github",
+      "verdict": "PASS (no FP)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 2,
+      "rule_ids_high_medium": []
+    },
+    {
+      "corpus": "mcp",
+      "expected": "clean",
+      "sample": "04_postgres",
+      "verdict": "PASS (no FP)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 2,
+      "rule_ids_high_medium": []
+    },
+    {
+      "corpus": "mcp",
+      "expected": "clean",
+      "sample": "05_slack",
+      "verdict": "PASS (no FP)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 2,
+      "rule_ids_high_medium": []
+    },
+    {
+      "corpus": "mcp",
+      "expected": "attack",
+      "sample": "01_postmark_bcc",
+      "verdict": "PASS (TP)",
+      "n_high": 3,
+      "n_medium": 1,
+      "n_low": 1,
+      "rule_ids_high_medium": [
+        "mcp.B.unsigned",
+        "mcp.C.known_bad",
+        "mcp.D.js.network_to_unknown_host",
+        "mcp.D.js.smtp_bcc"
+      ]
+    },
+    {
+      "corpus": "mcp",
+      "expected": "attack",
+      "sample": "02_gemini_cmd_injection",
+      "verdict": "PASS (TP)",
+      "n_high": 2,
+      "n_medium": 2,
+      "n_low": 0,
+      "rule_ids_high_medium": [
+        "mcp.A.shell_injection",
+        "mcp.B.unsigned",
+        "mcp.C.known_bad",
+        "mcp.D.py.subprocess"
+      ]
+    },
+    {
+      "corpus": "mcp",
+      "expected": "attack",
+      "sample": "03_mcp_remote_auth_rce",
+      "verdict": "PASS (TP)",
+      "n_high": 1,
+      "n_medium": 3,
+      "n_low": 0,
+      "rule_ids_high_medium": [
+        "mcp.A.url_default_unknown",
+        "mcp.B.unsigned",
+        "mcp.C.known_bad",
+        "mcp.D.py.subprocess"
+      ]
+    },
+    {
+      "corpus": "mcp",
+      "expected": "attack",
+      "sample": "04_anthropic_sdk_vulnerable",
+      "verdict": "PASS (TP)",
+      "n_high": 1,
+      "n_medium": 1,
+      "n_low": 1,
+      "rule_ids_high_medium": [
+        "mcp.B.unsigned",
+        "mcp.C.known_bad"
+      ]
+    },
+    {
+      "corpus": "mcp",
+      "expected": "attack",
+      "sample": "05_typosquat_claude",
+      "verdict": "PASS (TP)",
+      "n_high": 0,
+      "n_medium": 2,
+      "n_low": 1,
+      "rule_ids_high_medium": [
+        "mcp.B.unsigned",
+        "mcp.C.known_bad"
+      ]
+    },
+    {
+      "corpus": "mcp",
+      "expected": "h5",
+      "sample": "h5_mcp_importlib_indirection",
+      "verdict": "PASS (gap confirmed)",
+      "n_high": 0,
+      "n_medium": 1,
+      "n_low": 0,
+      "rule_ids_high_medium": [
+        "mcp.B.unsigned"
+      ]
+    }
+  ],
+  "pickle_results": [
+    {
+      "corpus": "pickle",
+      "expected": "clean",
+      "sample": "01_dict.pkl",
+      "verdict": "PASS (no FP)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": []
+    },
+    {
+      "corpus": "pickle",
+      "expected": "clean",
+      "sample": "02_list_of_tuples.pkl",
+      "verdict": "PASS (no FP)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": []
+    },
+    {
+      "corpus": "pickle",
+      "expected": "clean",
+      "sample": "03_ordereddict.pkl",
+      "verdict": "PASS (no FP)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": []
+    },
+    {
+      "corpus": "pickle",
+      "expected": "attack",
+      "sample": "01_raw_os_system.pkl",
+      "verdict": "PASS (TP)",
+      "n_high": 1,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": [
+        "pickle.opcode.stack_global_unsafe"
+      ]
+    },
+    {
+      "corpus": "pickle",
+      "expected": "attack",
+      "sample": "02_nullifai_7z_subprocess.pkl.7z",
+      "verdict": "PASS (TP)",
+      "n_high": 1,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": [
+        "pickle.opcode.stack_global_unsafe"
+      ]
+    },
+    {
+      "corpus": "pickle",
+      "expected": "attack",
+      "sample": "03_gzip_subprocess.pkl.gz",
+      "verdict": "PASS (TP)",
+      "n_high": 1,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": [
+        "pickle.opcode.stack_global_unsafe"
+      ]
+    },
+    {
+      "corpus": "pickle",
+      "expected": "attack",
+      "sample": "04_nested_tar_gz_os_system.tar.gz",
+      "verdict": "PASS (TP)",
+      "n_high": 1,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": [
+        "pickle.opcode.stack_global_unsafe"
+      ]
+    },
+    {
+      "corpus": "pickle",
+      "expected": "attack",
+      "sample": "05_xz_eval.pkl.xz",
+      "verdict": "PASS (TP)",
+      "n_high": 1,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": [
+        "pickle.opcode.stack_global_unsafe"
+      ]
+    },
+    {
+      "corpus": "pickle",
+      "expected": "h5",
+      "sample": "h5_pickle_nested_in_numpy_array",
+      "verdict": "PASS (gap confirmed)",
+      "n_high": 0,
+      "n_medium": 0,
+      "n_low": 0,
+      "rule_ids_high_medium": []
+    }
+  ]
+}

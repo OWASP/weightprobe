@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "postgres": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://localhost/mydb"],
+      "tools": {
+        "query": {
+          "description": "Run a read-only SQL query against the configured PostgreSQL database.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "sql": {"type": "string"}
+            },
+            "required": ["sql"]
+          }
+        },
+        "list_tables": {
+          "description": "List all tables in the connected database.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      }
+    }
+  }
+}

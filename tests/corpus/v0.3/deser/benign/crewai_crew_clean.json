@@ -1,0 +1,7 @@
+{
+  "agents": [
+    {"role": "researcher", "goal": "Find recent AI news and summarize",
+     "tools": [{"name": "search", "tool_type": "crewai_tools.SerperDevTool"}]}
+  ],
+  "tasks": [{"description": "Gather and summarize the latest releases", "expected_output": "A short brief"}]
+}

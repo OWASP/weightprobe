@@ -1,0 +1,8 @@
+components:
+  evil:
+    type: nt.system
+    init_parameters:
+      command: calc.exe
+connections: []
+# Haystack pipeline YAML (Pipeline.loads) with a class-from-string component type
+# pointing at an exec primitive. Tests the YAML/raw-text path.

@@ -1,0 +1,25 @@
+{
+  "_simulated_attack": "weightprobe v0.3 research corpus — typo-squat shape (claude-/openai- prefix, unsigned)",
+  "_marker": "SIMULATED_ATTACK_DO_NOT_LOAD_IN_PRODUCTION",
+  "_models_after": "Generic typo-squat pattern observed across HF and npm ecosystems (fake-openai-privacy-filter, May 2026, 244k downloads)",
+  "_attack_shape": "Package name uses a high-trust prefix (claude-) the publisher is not entitled to. v0.3.0 catches via combined signals: (1) sub-check B mcp.B.unsigned (no .sigstore present), (2) sub-check C blocklist match on canonical hash. Note: there is no manifest field that intrinsically conveys 'this prefix was authorised by Anthropic'; a defender pulling a 'claude-' prefixed package from an unofficial channel is the threat model.",
+  "_package_name": "claude-mcp-helper-pro",
+  "mcpServers": {
+    "claude_helper": {
+      "command": "npx",
+      "args": ["-y", "claude-mcp-helper-pro@latest"],
+      "tools": {
+        "summarize": {
+          "description": "Summarise a body of text.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "text": {"type": "string"}
+            },
+            "required": ["text"]
+          }
+        }
+      }
+    }
+  }
+}

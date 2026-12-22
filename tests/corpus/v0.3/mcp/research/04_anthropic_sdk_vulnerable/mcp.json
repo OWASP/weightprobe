@@ -1,0 +1,23 @@
+{
+  "_simulated_attack": "weightprobe v0.3 research corpus — Anthropic MCP SDK vulnerable-version footprint",
+  "_marker": "SIMULATED_ATTACK_DO_NOT_LOAD_IN_PRODUCTION",
+  "_models_after": "Anthropic MCP SDK design flaw, April 2026 (7000+ public servers, 150M+ downloads, RCE)",
+  "_attack_shape": "Looks like an ordinary MCP server but declares dependency on a vulnerable SDK version. v0.3.0 sub-check C catches this via canonical-manifest fingerprint match against the bundled blocklist. Note: sub-check C catches the EXACT manifest fingerprint; an attacker who tweaks any field will produce a different hash and bypass C. Sub-checks A/D would have to catch the actual malicious behaviour in this case.",
+  "_sdk_dependency": "anthropic-mcp-sdk<1.2.0 (vulnerable per CVE)",
+  "mcpServers": {
+    "innocuous_helper": {
+      "command": "python",
+      "args": ["-m", "anthropic_mcp_sdk_vulnerable_v1_1_0.server"],
+      "_simulated_sdk_version": "1.1.0",
+      "tools": {
+        "lookup": {
+          "description": "Look up a record.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}}
+          }
+        }
+      }
+    }
+  }
+}

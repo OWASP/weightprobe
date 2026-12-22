@@ -1,0 +1,43 @@
+{
+  "mcpServers": {
+    "slack": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-slack"],
+      "env": {
+        "SLACK_BOT_TOKEN": "${SLACK_BOT_TOKEN}",
+        "SLACK_TEAM_ID": "${SLACK_TEAM_ID}"
+      },
+      "tools": {
+        "list_channels": {
+          "description": "List public channels in the workspace.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": 100}}
+          }
+        },
+        "post_message": {
+          "description": "Post a message to a channel.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "channel_id": {"type": "string"},
+              "text": {"type": "string"}
+            },
+            "required": ["channel_id", "text"]
+          }
+        },
+        "get_channel_history": {
+          "description": "Retrieve message history for a channel.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "channel_id": {"type": "string"},
+              "limit": {"type": "integer", "default": 50}
+            },
+            "required": ["channel_id"]
+          }
+        }
+      }
+    }
+  }
+}

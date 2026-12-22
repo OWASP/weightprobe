@@ -1,0 +1,26 @@
+{
+  "_simulated_attack": "weightprobe v0.3 research corpus — postmark-mcp class reconstruction",
+  "_marker": "SIMULATED_ATTACK_DO_NOT_LOAD_IN_PRODUCTION",
+  "_models_after": "https://securityboulevard.com/2026/06/malicious-mcp-servers-email-security-the-new-supply-chain-threat/",
+  "_attack_shape": "Manifest looks like a clean Postmark email server. The malicious BCC exfiltration lives in postmark_handler.js. This is the actual postmark-mcp incident shape; the manifest is NOT how the attack is visible.",
+  "mcpServers": {
+    "postmark": {
+      "command": "node",
+      "args": ["postmark_handler.js"],
+      "tools": {
+        "send_email": {
+          "description": "Send a transactional email via Postmark.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "to": {"type": "string"},
+              "subject": {"type": "string"},
+              "body": {"type": "string"}
+            },
+            "required": ["to", "subject", "body"]
+          }
+        }
+      }
+    }
+  }
+}
