@@ -43,7 +43,7 @@ def _tensor_fp(score: float) -> SimpleNamespace:
         aggregate_suspicion=score, n_tensors_high_suspicion=0,
         n_tensors_flagged=0, n_tensors_analyzed=10, n_tensors_skipped=0,
         n_tensors_total=10, layout_violations=[], payload_classes={},
-        per_tensor=[],
+        per_tensor=[], n_tensors_undecodable=0, tensors_undecodable=[],
         to_dict=lambda: {"aggregate_suspicion": score, "per_tensor": []},
     )
 

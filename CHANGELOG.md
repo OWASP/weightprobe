@@ -16,6 +16,42 @@ All notable changes to `weightprobe` are documented here. The project follows [K
   under a new DOI from 0.5.0. The DOI badge, README citation and
   `CITATION.cff` `doi` field added after 0.4.3 were removed with it.
 
+### Fixed — `spectral` and `diff-base` crashed without mlx
+
+- **Both modes required mlx, which installs only on Apple Silicon**, while
+  the README, the package docstring and `pyproject.toml` all placed them in
+  the base install. On Linux and Windows they raised
+  `ModuleNotFoundError: No module named 'mlx'`; inside `aibom`, spectral's
+  results were silently replaced by a `spectral_error` property. Measured in
+  a `.[dev]`-only environment: 6 tests in `test_spectral_diff_base.py`
+  failed, and the new `tests/test_no_mlx.py` failed before the fix.
+
+  Neither mode runs a model; mlx was used only to read tensor values. The
+  new `weightprobe.tensors` module reads them with numpy, reusing the
+  hardened header reader and validating every tensor's offsets before
+  reading. BF16 is decoded exactly (top half of a float32).
+
+  **Scores are unchanged.** On the corpus that calibrated `spectral`'s 0.40
+  threshold, the new reader returned values bit-identical to the old mlx
+  path for every tensor of all 21 adapters and of the Llama-3.2-3B base
+  model (317 tensors). The four other base models were no longer available
+  locally and were not re-measured.
+
+- **New: undecodable tensors fail closed.** A tensor in a dtype numpy cannot
+  decode (`F8_E4M3`, `F8_E5M2`) is listed under `tensors_undecodable`, never
+  counted as clean, and makes `spectral` and `diff-base` exit 1 with a
+  *could not analyse* line. A dtype the safetensors format does not define
+  is rejected for the whole file, because its offsets cannot be validated.
+  The AIBOM records `weightprobe.spectral_undecodable_count` when non-zero.
+- `diff-base` now reads each tensor pair on its own instead of reloading the
+  whole baseline shard for every tensor. No performance claim is made: peak
+  RSS on repeated identical runs varied from 7.1 to 10.3 GB, too noisy to
+  compare. Peak memory is set by the largest tensor pair and the float64
+  copies the comparison step makes of it.
+- `scan` checks for an empty prompt list before importing mlx, so the error
+  is the same with or without it.
+- The signing tests skip, rather than fail, without the `signing` extra.
+
 ## [0.4.3] - 2026-12-19
 
 No functional change to any detection mode. This release corrects provenance

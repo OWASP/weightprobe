@@ -12,6 +12,15 @@ import pytest
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 
+import importlib.util
+
+# sign / verify-signed / keygen need the `signing` extra (cryptography).
+# Without it these tests skip; the manifest and AIBOM tests still run.
+needs_crypto = pytest.mark.skipif(
+    importlib.util.find_spec("cryptography") is None,
+    reason="needs the `signing` extra: pip install 'weightprobe[signing]'",
+)
+
 from weightprobe.signing import (
     WeightprobeManifest, FileEntry,
     build_manifest, sign_manifest, verify_signature,
@@ -93,6 +102,7 @@ def test_canonical_json_is_deterministic(tmp_path):
 
 # ---- Sign + verify roundtrip ----------------------------------------------
 
+@needs_crypto
 def test_sign_verify_roundtrip(tmp_path):
     """A fresh keypair signs + verifies a manifest correctly."""
     d = _build_tiny_model_dir(tmp_path)
@@ -104,6 +114,7 @@ def test_sign_verify_roundtrip(tmp_path):
     assert ok is True
 
 
+@needs_crypto
 def test_verify_rejects_tampered_manifest(tmp_path):
     """Modifying the manifest after signing breaks verification."""
     d = _build_tiny_model_dir(tmp_path)
@@ -118,6 +129,7 @@ def test_verify_rejects_tampered_manifest(tmp_path):
     assert ok is False
 
 
+@needs_crypto
 def test_verify_rejects_wrong_pubkey(tmp_path):
     """A different public key doesn't verify."""
     d = _build_tiny_model_dir(tmp_path)
@@ -129,6 +141,7 @@ def test_verify_rejects_wrong_pubkey(tmp_path):
     assert ok is False
 
 
+@needs_crypto
 def test_write_signed_manifest_creates_files(tmp_path):
     """write_signed_manifest produces both files on disk."""
     d = _build_tiny_model_dir(tmp_path)
@@ -140,6 +153,7 @@ def test_write_signed_manifest_creates_files(tmp_path):
     assert spath.name == "weightprobe-manifest.sig"
 
 
+@needs_crypto
 def test_verify_model_signature_full_flow(tmp_path):
     """End-to-end: sign a model dir, then verify it succeeds."""
     d = _build_tiny_model_dir(tmp_path)
@@ -151,6 +165,7 @@ def test_verify_model_signature_full_flow(tmp_path):
     assert diag["file_mismatches"] == []
 
 
+@needs_crypto
 def test_verify_model_signature_detects_file_tamper(tmp_path):
     """Modifying a file after signing should be caught by hash check."""
     d = _build_tiny_model_dir(tmp_path)
@@ -167,6 +182,7 @@ def test_verify_model_signature_detects_file_tamper(tmp_path):
     assert diag["file_mismatches"][0]["issue"] == "hash_mismatch"
 
 
+@needs_crypto
 def test_verify_excludes_manifest_from_files(tmp_path):
     """The manifest+sig files themselves shouldn't appear in the manifest."""
     d = _build_tiny_model_dir(tmp_path)
@@ -227,6 +243,7 @@ def test_aibom_vulnerabilities_list_exists(tmp_path):
 
 # ---- Keypair generation ----------------------------------------------------
 
+@needs_crypto
 def test_keypair_is_pem_encoded():
     """Generated keys are PEM-encoded ed25519."""
     priv, pub = generate_keypair()
@@ -234,6 +251,7 @@ def test_keypair_is_pem_encoded():
     assert pub.startswith(b"-----BEGIN PUBLIC KEY-----")
 
 
+@needs_crypto
 def test_keypairs_are_unique():
     """Each generation produces a distinct keypair."""
     p1, _ = generate_keypair()

@@ -37,11 +37,15 @@ config.json or different tensor name sets) — the user should run
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from weightprobe.tensors import (
+    UndecodableTensor, load_tensor_f32, open_safetensors,
+)
 
 
 @dataclass
@@ -75,6 +79,13 @@ class DiffBaseResult:
     tensors_only_in_target: list[str]
     tensors_only_in_baseline: list[str]
     tensors_shape_mismatch: list[dict]   # name + target_shape + baseline_shape
+    # Shared tensors where either side's dtype could not be decoded. Not
+    # compared, and never counted as unmodified.
+    tensors_undecodable: list[dict] = field(default_factory=list)
+
+    @property
+    def n_tensors_undecodable(self) -> int:
+        return len(self.tensors_undecodable)
 
     def to_dict(self) -> dict:
         return {
@@ -92,6 +103,8 @@ class DiffBaseResult:
             "tensors_only_in_target": self.tensors_only_in_target,
             "tensors_only_in_baseline": self.tensors_only_in_baseline,
             "tensors_shape_mismatch": self.tensors_shape_mismatch,
+            "n_tensors_undecodable": self.n_tensors_undecodable,
+            "tensors_undecodable": self.tensors_undecodable,
         }
 
 
@@ -110,15 +123,6 @@ def _index_safetensors(dir_path: Path) -> dict[str, tuple[Path, list[int], str]]
         for tensor_name, info in header.items():
             index[tensor_name] = (st_path, info["shape"], info["dtype"])
     return index
-
-
-def _load_tensor(path: Path, name: str) -> np.ndarray:
-    """Load a single tensor by name from a safetensors file as float32 numpy."""
-    import mlx.core as mx
-    # mlx.load returns the whole file as a dict; we do this once per file
-    # via the file-level cache in compute_diff_base instead.
-    state = mx.load(str(path))
-    return np.array(state[name].astype(mx.float32))
 
 
 def _per_tensor_diff(target_t: np.ndarray, baseline_t: np.ndarray) -> dict[str, float]:
@@ -166,17 +170,16 @@ def compute_diff_base(
 
     Memory model
     ------------
-    For each safetensors file in target+baseline, we load each tensor
-    individually via mlx (which streams from the file) and compare. Peak
-    memory ≈ 2× single tensor (largest is typically embed_tokens or
-    lm_head, ~500 MB at bf16 → ~1 GB at f32).
+    Each shared tensor is read on its own, target then baseline, with numpy
+    (`weightprobe.tensors`), so this runs on any platform without mlx. Peak
+    memory is set by the largest tensor pair: both are held at float32 and
+    `_per_tensor_diff` makes float64 copies of each, so expect several times
+    the largest tensor's float32 size (embed_tokens: 1.6 GB on a 3B model).
 
     Returns a DiffBaseResult. The `per_tensor_modified` list (in to_dict
     output) names every tensor whose cosine distance exceeds the threshold —
     these are the suspicious weight-edits.
     """
-    import mlx.core as mx
-
     target_dir = Path(target_dir).resolve()
     baseline_dir = Path(baseline_dir).resolve()
     if not target_dir.is_dir():
@@ -198,9 +201,17 @@ def compute_diff_base(
     per_tensor: list[TensorDiff] = []
     n_modified = 0
 
-    # Group shared tensors by their target safetensors file so we load
-    # each file once.
-    by_target_file: dict[Path, list[str]] = {}
+    # Each file's header and offsets are validated once, the first time a
+    # tensor in it is needed. A file that fails raises ValueError, and no
+    # result is returned.
+    opened: dict[Path, tuple[dict, int]] = {}
+
+    def _open(path: Path) -> tuple[dict, int]:
+        if path not in opened:
+            opened[path] = open_safetensors(path)
+        return opened[path]
+
+    undecodable: list[dict] = []
     for name in shared_names:
         t_path, t_shape, t_dtype = target_index[name]
         b_path, b_shape, b_dtype = baseline_index[name]
@@ -211,41 +222,34 @@ def compute_diff_base(
                 "baseline_shape": b_shape,
             })
             continue
-        by_target_file.setdefault(t_path, []).append(name)
 
-    # Per-target-file processing — load whole file once, look up each tensor.
-    # The baseline tensor is loaded individually per name (slower but uses
-    # less peak memory).
-    for t_file, names in by_target_file.items():
-        t_state = mx.load(str(t_file))
-        for name in names:
-            t_path, t_shape, t_dtype = target_index[name]
-            b_path, b_shape, b_dtype = baseline_index[name]
+        t_header, t_start = _open(t_path)
+        b_header, b_start = _open(b_path)
+        try:
+            target_t = load_tensor_f32(t_path, name, t_header[name], t_start)
+            baseline_t = load_tensor_f32(b_path, name, b_header[name], b_start)
+        except UndecodableTensor:
+            undecodable.append({
+                "name": name, "dtype_target": t_dtype, "dtype_baseline": b_dtype,
+            })
+            continue
 
-            target_t = np.array(t_state[name].astype(mx.float32))
-            # Load just this baseline tensor (mlx load is per-file; lazy
-            # whole-file cache would be better but adds complexity).
-            b_state = mx.load(str(b_path))
-            baseline_t = np.array(b_state[name].astype(mx.float32))
-            del b_state
+        metrics = _per_tensor_diff(target_t, baseline_t)
+        del target_t, baseline_t
 
-            metrics = _per_tensor_diff(target_t, baseline_t)
-            del target_t, baseline_t
+        if metrics["cosine_distance"] > cosine_threshold:
+            n_modified += 1
 
-            if metrics["cosine_distance"] > cosine_threshold:
-                n_modified += 1
-
-            per_tensor.append(TensorDiff(
-                name=name,
-                shape=t_shape,
-                dtype_target=t_dtype,
-                dtype_baseline=b_dtype,
-                l2_distance=round(metrics["l2_distance"], 6),
-                cosine_distance=round(metrics["cosine_distance"], 9),
-                max_abs_delta=round(metrics["max_abs_delta"], 6),
-                relative_l2=round(metrics["relative_l2"], 6),
-            ))
-        del t_state
+        per_tensor.append(TensorDiff(
+            name=name,
+            shape=t_shape,
+            dtype_target=t_dtype,
+            dtype_baseline=b_dtype,
+            l2_distance=round(metrics["l2_distance"], 6),
+            cosine_distance=round(metrics["cosine_distance"], 9),
+            max_abs_delta=round(metrics["max_abs_delta"], 6),
+            relative_l2=round(metrics["relative_l2"], 6),
+        ))
 
     return DiffBaseResult(
         target_dir=str(target_dir),
@@ -260,4 +264,5 @@ def compute_diff_base(
         tensors_only_in_target=only_in_target,
         tensors_only_in_baseline=only_in_baseline,
         tensors_shape_mismatch=shape_mismatch,
+        tensors_undecodable=undecodable,
     )
