@@ -10,8 +10,7 @@ abstract: >-
 authors:
   - family-names: Das
     given-names: Bodhisattva
-repository-code: "https://github.com/bdas-sec/weightprobe"
-doi: "10.5281/zenodo.25407878"
+repository-code: "https://github.com/OWASP/weightprobe"
 url: "https://pypi.org/project/weightprobe/"
 license: Apache-2.0
 version: 0.4.3

@@ -4,12 +4,17 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
-### Added
+### Changed
 
-- DOI badge, a citation section in the README and a `doi` field in
-  `CITATION.cff`, all pointing at the **concept** DOI
-  `10.5281/zenodo.25407878`, which resolves to the newest version rather than
-  pinning 0.4.3. The per-version DOI for 0.4.3 is `10.5281/zenodo.25407879`.
+- weightprobe is now an OWASP project and lives at
+  https://github.com/OWASP/weightprobe. The previous repository,
+  github.com/bdas-sec/weightprobe, is archived. The next release, 0.5.0, is
+  the first from the OWASP repository.
+- `security.md` now opens with the OWASP Foundation standard security
+  notice, followed by the weightprobe reporting details.
+- The Zenodo record for 0.4.3 was withdrawn; the project will be archived
+  under a new DOI from 0.5.0. The DOI badge, README citation and
+  `CITATION.cff` `doi` field added after 0.4.3 were removed with it.
 
 ## [0.4.3] - 2026-12-19
 

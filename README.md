@@ -1,6 +1,5 @@
 # weightprobe
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25407878.svg)](https://doi.org/10.5281/zenodo.25407878)
 [![PyPI](https://img.shields.io/pypi/v/weightprobe)](https://pypi.org/project/weightprobe/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -84,7 +83,7 @@ Base install pulls `numpy` + `safetensors` (~30 MB). Optional extras layer on he
 For development:
 
 ```bash
-git clone https://github.com/bdas-sec/weightprobe.git
+git clone https://github.com/OWASP/weightprobe.git
 cd weightprobe
 pip install -e .[dev]
 pytest
@@ -248,13 +247,12 @@ Any single layer is evadable. The whole stack is hard.
 
 ## Citing weightprobe
 
-Archived on Zenodo. The DOI above is the **concept DOI**, which always resolves
-to the newest version. Cite that one unless you need to pin a specific release,
-in which case use the version DOI shown on that release's Zenodo record.
+weightprobe will be archived on Zenodo from release 0.5.0, and the DOI will be
+listed here. Until then, cite the repository:
 
 ```
-B. Das, "weightprobe: ingest-time supply-chain defence for AI artifacts",
-software, Apache-2.0, 2026. doi:10.5281/zenodo.25407878
+B. Das, "OWASP weightprobe: ingest-time supply-chain defence for AI artifacts",
+software, Apache-2.0, 2026. https://github.com/OWASP/weightprobe
 ```
 
 See [CITATION.cff](CITATION.cff), which GitHub reads for the "Cite this

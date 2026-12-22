@@ -11,7 +11,7 @@ By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Ordinary bugs and feature requests:** open a GitHub issue.
 - **A vulnerability in weightprobe, or a crafted artifact that evades a
   detection mode:** do not open a public issue. Follow
-  [SECURITY.md](SECURITY.md). weightprobe runs as a CI gate, so a working
+  [security.md](security.md). weightprobe runs as a CI gate, so a working
   bypass is a security report even when no code is broken.
 - **A blind spot that is already documented** (in a module docstring or the
   [H5\* report](tests/corpus/v0.3/h5_adversarial/H5_REPORT.md)) is fine to
@@ -22,7 +22,7 @@ By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 Python 3.10 or newer.
 
 ```bash
-git clone https://github.com/bdas-sec/weightprobe.git
+git clone https://github.com/OWASP/weightprobe.git
 cd weightprobe
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"            # core modes + pytest

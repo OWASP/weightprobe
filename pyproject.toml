@@ -62,10 +62,10 @@ full = [
 ]
 
 [project.urls]
-Homepage     = "https://github.com/bdas-sec/weightprobe"
-Repository   = "https://github.com/bdas-sec/weightprobe"
-Issues       = "https://github.com/bdas-sec/weightprobe/issues"
-Changelog    = "https://github.com/bdas-sec/weightprobe/blob/main/CHANGELOG.md"
+Homepage     = "https://github.com/OWASP/weightprobe"
+Repository   = "https://github.com/OWASP/weightprobe"
+Issues       = "https://github.com/OWASP/weightprobe/issues"
+Changelog    = "https://github.com/OWASP/weightprobe/blob/main/CHANGELOG.md"
 
 [project.scripts]
 weightprobe = "weightprobe.cli:main"
