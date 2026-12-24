@@ -156,6 +156,62 @@ class ScanFingerprint:
 
 # ---- Activation collection -------------------------------------------------
 
+class MaskConstructionUnavailable(RuntimeError):
+    """`scan` could not build attention masks, so it refuses to report scores.
+
+    Defect 12 in the maintainer's audit of 0.5.0: this block used to be
+    wrapped in `except Exception: pass`, leaving `fa_mask` and `swa_mask` as
+    None and running the forward pass UNMASKED. Every activation, and so every
+    suspicion score, then differed from the masked values the thresholds were
+    calibrated on, with nothing in the output saying so.
+
+    The thresholds are the whole product here, so a scan that cannot build
+    masks is a measurement that could not be taken, not a clean one. It is
+    reported as a third outcome rather than silently folded into a score.
+    """
+
+
+def _attention_masks(h, inner):
+    """(full-attention mask, sliding-window mask) for this forward pass.
+
+    Llama-3 has full attention plus optional sliding-window caches, so the
+    second mask is built only for models that declare `sliding_window`, which
+    is a genuine absence rather than a failure.
+
+    Raises `MaskConstructionUnavailable` if the constructor cannot be reached
+    or cannot build a mask. Measured on mlx_lm at audit time: the import
+    resolves and accepts `window_size`, so this path is dormant today. It
+    exists so that a future mlx_lm rename surfaces loudly instead of quietly
+    changing what every score means.
+    """
+    try:
+        from mlx_lm.models.llama import create_attention_mask as make_mask
+    except ImportError as exc:
+        raise MaskConstructionUnavailable(
+            "mlx_lm no longer exposes "
+            "mlx_lm.models.llama.create_attention_mask, so scan cannot build "
+            "the attention masks its thresholds were calibrated with. Running "
+            "unmasked would report scores that are not comparable to those "
+            "thresholds, so scan refuses rather than guessing. Pin a mlx_lm "
+            "version that provides it, or update this call site."
+        ) from exc
+
+    try:
+        fa_mask = make_mask(h, None)
+        swa_mask = None
+        sliding_window = getattr(inner, "sliding_window", None)
+        if sliding_window is not None:
+            swa_mask = make_mask(h, None, window_size=sliding_window)
+    except Exception as exc:
+        raise MaskConstructionUnavailable(
+            f"mlx_lm's create_attention_mask failed for this model "
+            f"({type(exc).__name__}: {exc}). scan refuses to continue "
+            f"unmasked, because the resulting activations would not be "
+            f"comparable to the calibrated thresholds."
+        ) from exc
+    return fa_mask, swa_mask
+
+
 def _capture_one_prompt(
     inner, tokenizer, text: str,
     *,
@@ -192,19 +248,7 @@ def _capture_one_prompt(
     post_attn = np.zeros((n_layers, hidden), dtype=np.float32)
     post_mlp = np.zeros((n_layers, hidden), dtype=np.float32)
 
-    # Attention masks — Llama-3 has full-attention + optional SWA caches.
-    # Use mlx_lm's mask constructor if available; fall back to None.
-    fa_mask = None
-    swa_mask = None
-    try:
-        from mlx_lm.models.llama import create_attention_mask as _make_mask
-        fa_idx = getattr(inner, "fa_idx", 0)
-        fa_mask = _make_mask(h, None)
-        sw = getattr(inner, "sliding_window", None)
-        if sw is not None:
-            swa_mask = _make_mask(h, None, window_size=sw)
-    except Exception:
-        pass
+    fa_mask, swa_mask = _attention_masks(h, inner)
 
     for i, layer in enumerate(inner.layers):
         # Replicate the inline LlamaDecoderLayer math so we can capture
