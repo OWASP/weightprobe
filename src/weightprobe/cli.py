@@ -201,16 +201,15 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     and known-bad fingerprints. Ingest-time gate — runs BEFORE the MCP
     server enters any agent runtime.
     """
+    # A directory holding several recognised manifest names is scanned in
+    # full: the report combines them and the worst finding decides.
     report = scan_mcp_manifest(args.manifest)
-    severity_rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
-    floor = severity_rank[args.severity]
-    flagged = [f for f in report.findings if severity_rank[f.severity] >= floor]
-    fail = bool(flagged) or report.matched_blocklist
+    flagged = report.findings_at(args.severity)
+    fail = not report.is_clean_at(args.severity)
 
     if args.json:
-        out = report.to_dict()
+        out = report.to_dict(severity_floor=args.severity)
         out["findings"] = [f.to_dict() for f in flagged]
-        out["severity_floor"] = args.severity
         print(json.dumps(out, indent=2 if args.pretty else None))
     else:
         if report.matched_blocklist:
@@ -222,9 +221,16 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         else:
             verdict = "CLEAN ✓"
         print(f"weightprobe-mcp-v1 {verdict}  ({report.manifest_path})")
+        # A directory of several manifests: name each file read and its hash.
+        merged = report.manifests_scanned != [report.manifest_path]
+        if merged:
+            print(f"  manifests scanned: {len(report.manifests_scanned)}")
+            for path, digest in zip(report.manifests_scanned, report.canonical_hashes):
+                print(f"    {path}  canonical-hash: {digest}")
         print(f"  servers: {report.n_servers}, tools: {report.n_tools}, "
               f"signed: {report.is_signed}")
-        print(f"  canonical-hash: {report.canonical_hash}")
+        if not merged:
+            print(f"  canonical-hash: {report.canonical_hash}")
         print(f"  findings: {report.n_findings} total "
               f"({sum(1 for f in report.findings if f.severity == 'HIGH')} HIGH / "
               f"{sum(1 for f in report.findings if f.severity == 'MEDIUM')} MEDIUM / "
