@@ -207,9 +207,15 @@ def test_an_unscanned_member_becomes_a_high_finding(tmp_path, monkeypatch):
 # ─── Guards: the fix must not flag ordinary archives ───────────────────────
 
 def test_guard_a_clean_zip_stays_clean(tmp_path):
+    """An ordinary model zip: a benign pickle next to a config file. It used
+    to hold only config.json, but a zip with no pickle stream in it gave
+    nothing to scan, which is now HIGH pickle.archive_no_pickle (exit-code
+    rule 1, see test_archive_with_no_pickle_stream_is_high_not_clean)."""
+    import pickle
     p = tmp_path / "clean.zip"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        zf.writestr("archive/data.pkl", pickle.dumps({"weights": [1.0, 2.0]}, protocol=2))
         zf.writestr("config.json", b'{"model_type": "demo"}')
     p.write_bytes(buf.getvalue())
     report = scan_pickle_deep(p)
@@ -218,12 +224,15 @@ def test_guard_a_clean_zip_stays_clean(tmp_path):
     )
 
 
-def test_guard_an_empty_zip_is_reported_but_not_high(tmp_path):
-    """A zip with no members is odd but not an attack on its own."""
+def test_an_empty_zip_is_high_not_clean(tmp_path):
+    """A zip with no members gave nothing to scan. Under the exit-code
+    contract (nothing analysed is never clean) that is a HIGH finding. Before
+    this it was read as an unknown format and reported with no finding."""
     p = tmp_path / "empty.zip"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED):
         pass
     p.write_bytes(buf.getvalue())
     report = scan_pickle_deep(p)
-    assert not _high(report)
+    assert report.detected_format == "zip"
+    assert [f.rule_id for f in _high(report)] == ["pickle.archive_empty"]

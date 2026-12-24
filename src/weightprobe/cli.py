@@ -898,12 +898,30 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("--pretty", action="store_true", help=_PRETTY_HELP)
     mp.set_defaults(func=_cmd_mcp)
 
+    # Imported here, not at the top, so the limits quoted in the help are
+    # read from the scanner itself.
+    from weightprobe import pickle_deep as _pickle_deep
     pd = sub.add_parser("pickle-deep",
         help="Multi-format pickle opcode scanner. Catches the nullifAI bypass "
              "class (pickles in 7z, gzip, bz2, xz, tar, zip) that evade "
              "HuggingFace's default picklescan. Allow-list-based opcode "
              "analysis: any GLOBAL/STACK_GLOBAL/INST/OBJ targeting a module "
-             "not on the safe-list is flagged HIGH.")
+             "not on the safe-list is flagged HIGH.",
+        description=(
+            "Scan a pickle file, raw or wrapped in gzip, bzip2, xz, 7z, zip or "
+            "tar, for imports outside a safe allow-list. Pickle protocols 0 to "
+            "5 are recognised, including protocol 0 and 1 streams, which have "
+            "no header. Nothing is unpickled. Content that could not be "
+            "scanned is reported HIGH, so it blocks the default gate: input "
+            "that is neither a known container nor a pickle stream, a stream "
+            "that does not parse, a layer that does not decompress, an empty "
+            "archive or one with no pickle stream in it, an archive member "
+            f"over the {_pickle_deep._MAX_EXTRACTED_BYTES // (1024 * 1024)} MB "
+            "member cap, a gzip, bzip2 or xz layer that decompresses to more "
+            f"than {_pickle_deep._MAX_STREAM_BYTES // (1024 * 1024)} MB, and "
+            f"layers nested deeper than {_pickle_deep._MAX_DEPTH}. "
+            "Exit 0 clean, 1 flagged at or above --severity, 2 could not "
+            "read the file."))
     pd.add_argument("file", type=Path,
                     help="Pickle file to scan (any extension; format detected by magic bytes).")
     pd.add_argument("--severity", choices=["LOW", "MEDIUM", "HIGH"], default="HIGH",
