@@ -129,7 +129,7 @@ def _per_tensor_diff(target_t: np.ndarray, baseline_t: np.ndarray) -> dict[str, 
     """Compute (L2, cosine_distance, max_abs_delta, relative_l2) for two
     same-shape tensors. Both must be flat or compatible-shape; we flatten
     internally for cosine."""
-    assert target_t.shape == baseline_t.shape, "shape mismatch — caller error"
+    assert target_t.shape == baseline_t.shape, "shape mismatch: caller error"
     delta = target_t - baseline_t
     l2 = float(np.linalg.norm(delta.ravel()))
     base_norm = float(np.linalg.norm(baseline_t.ravel()))

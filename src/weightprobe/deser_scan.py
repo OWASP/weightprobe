@@ -191,7 +191,7 @@ def _maybe_base64_pickle(value: str, location: str) -> DeserFinding | None:
     if raw[:1] == b"\x80" and len(raw) >= 2 and raw[1] in range(1, 6):
         return DeserFinding(
             "HIGH", "deser.embedded_pickle",
-            "base64 value decodes to a pickle stream — smuggled pickle payload; "
+            "base64 value decodes to a pickle stream: smuggled pickle payload, "
             "run `weightprobe pickle-deep` on the decoded bytes",
             location,
         )
@@ -230,8 +230,8 @@ def _walk(node, location: str, ctx: dict, findings: list[DeserFinding]) -> None:
             findings.append(DeserFinding(
                 "HIGH", "deser.eval_marker",
                 f"value contains an eval-able / object-traversal payload: {node[:80]!r} "
-                "(frameworks that eval() serialized mapping strings — e.g. MetaGPT "
-                "actionoutput_str_to_mapping — reach RCE here)",
+                "(frameworks that eval() serialized mapping strings - e.g. MetaGPT "
+                "actionoutput_str_to_mapping - reach RCE here)",
                 location,
             ))
         pk = _maybe_base64_pickle(node, location)

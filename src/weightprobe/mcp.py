@@ -106,28 +106,28 @@ _MCP_BLOCKLIST: dict[str, dict[str, str]] = {
     },
     # 02_gemini_cmd_injection — CVE-2026-0755 reconstruction.
     "08daae2edc93977194a4f93f21fd4e45723cbb55a8630ddfd8757be0b149efea": {
-        "incident": "gemini-mcp-tool command-injection (CVE-2026-0755) — v0.3 corpus reconstruction",
+        "incident": "gemini-mcp-tool command-injection (CVE-2026-0755) - v0.3 corpus reconstruction",
         "first_reported": "2026",
         "reference": "https://nvd.nist.gov/vuln/detail/CVE-2026-0755",
         "severity": "HIGH",
     },
     # 03_mcp_remote_auth_rce — CVE-2025-6514 reconstruction.
     "92241d1af47791dfd3c348725982fb37630db6efb6414f87aee667cfb93ee444": {
-        "incident": "mcp-remote authorization-endpoint RCE (CVE-2025-6514) — v0.3 corpus reconstruction",
+        "incident": "mcp-remote authorization-endpoint RCE (CVE-2025-6514) - v0.3 corpus reconstruction",
         "first_reported": "2025",
         "reference": "https://nvd.nist.gov/vuln/detail/CVE-2025-6514",
         "severity": "HIGH",
     },
     # 04_anthropic_sdk_vulnerable — Anthropic MCP SDK design flaw shape.
     "930ad0a44318975a6d0240ca6c7826e7b4dd590b8327afa5ab6b00f303311123": {
-        "incident": "Anthropic MCP SDK design flaw (vulnerable-version footprint) — v0.3 corpus reconstruction",
+        "incident": "Anthropic MCP SDK design flaw (vulnerable-version footprint) - v0.3 corpus reconstruction",
         "first_reported": "2026-04",
         "reference": "https://thehackernews.com/2026/04/anthropic-mcp-design-vulnerability.html",
         "severity": "HIGH",
     },
     # 05_typosquat_claude — generic typo-squat shape (claude-/openai- prefix).
     "fb45e9f1d3a05c2e53c01c86b9c7fb5ebbf8dde9bb2cbf9c2be1f7873d441494": {
-        "incident": "Generic typo-squat (claude-/openai- prefix, unsigned) — v0.3 corpus reconstruction",
+        "incident": "Generic typo-squat (claude-/openai- prefix, unsigned) - v0.3 corpus reconstruction",
         "first_reported": "2026-05",
         "reference": "weightprobe v0.3 corpus pattern; cf. fake-openai-privacy-filter HF incident May 2026",
         "severity": "MEDIUM",
@@ -246,7 +246,7 @@ def _load_manifest(path: Path) -> tuple[dict, Path]:
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        raise ValueError(f"MCP manifest is not valid JSON: {path} — {e}")
+        raise ValueError(f"MCP manifest is not valid JSON: {path}: {e}")
     if not isinstance(data, dict):
         raise ValueError(
             f"MCP manifest must be a JSON object at top level, got "
@@ -455,9 +455,9 @@ def _check_signature(manifest_path: Path) -> tuple[bool, list[McpFinding]]:
                     "Sigstore bundle / OpenSSF Model Signing manifest is "
                     "present alongside the MCP manifest. v0.3.0 does NOT "
                     "cryptographically verify the bundle (presence alone "
-                    "is not validation — a fake .sigstore file would pass "
+                    "is not validation: a fake .sigstore file would pass "
                     "this presence check). Full cryptographic verification "
-                    "shipping in v0.3.1; for now defenders should run "
+                    "shipping in v0.3.1, for now defenders should run "
                     "`weightprobe verify-signed` on the bundle separately."
                 ),
                 location=str(manifest_path),
@@ -520,7 +520,7 @@ def _check_implementation_files(
                             f"was found relative to the manifest. "
                             f"Sub-check D could not run. Manual review of "
                             f"the resolved binary or installed package is "
-                            f"recommended — postmark-mcp class attacks hide "
+                            f"recommended: postmark-mcp class attacks hide "
                             f"in implementation code, NOT in the manifest."
                         ),
                         location=f"{server_name}.command",
