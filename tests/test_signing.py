@@ -257,3 +257,138 @@ def test_keypairs_are_unique():
     p1, _ = generate_keypair()
     p2, _ = generate_keypair()
     assert p1 != p2
+
+
+# ---- Defects 8 and 9: files added after signing, and symlinked layouts ----
+#
+# Defect 8: verify-signed checked every file the manifest names but never
+# listed the directory, so a file ADDED after signing (a loader.py beside
+# signed weights) still verified as VALID.
+# Defect 9: _enumerate_artifacts skipped symlinks, so on a HuggingFace cache
+# snapshot (every file a symlink into blobs/) sign pinned no files at all and
+# verify-signed stayed VALID however the weights behind the links changed.
+
+
+def _sign(d: Path) -> bytes:
+    priv, pub = generate_keypair()
+    write_signed_manifest(d, priv)
+    return pub
+
+
+@needs_crypto
+def test_verify_flags_a_file_added_after_signing(tmp_path):
+    d = _build_tiny_model_dir(tmp_path)
+    pub = _sign(d)
+    (d / "loader.py").write_text("print('placeholder')\n")
+    ok, diag = verify_model_signature(d, pub)
+    assert ok is False
+    assert diag["signature_valid"] is True
+    assert {"file": "loader.py", "issue": "unexpected"} in diag["file_mismatches"]
+
+
+@needs_crypto
+def test_verify_flags_a_file_added_in_a_subdirectory(tmp_path):
+    d = _build_tiny_model_dir(tmp_path)
+    pub = _sign(d)
+    (d / "scripts").mkdir()
+    (d / "scripts" / "start.sh").write_text("echo placeholder\n")
+    ok, diag = verify_model_signature(d, pub)
+    assert ok is False
+    assert {"file": "scripts/start.sh", "issue": "unexpected"} in diag["file_mismatches"]
+
+
+@needs_crypto
+def test_verify_ignores_the_paths_sign_excludes(tmp_path):
+    """Noise that sign never pins must not make a valid model fail."""
+    d = _build_tiny_model_dir(tmp_path)
+    pub = _sign(d)
+    (d / ".DS_Store").write_bytes(b"\x00")
+    for sub in (".git", ".cache", "__pycache__", ".ipynb_checkpoints"):
+        (d / sub).mkdir()
+        (d / sub / "noise").write_text("x")
+    ok, diag = verify_model_signature(d, pub)
+    assert ok is True, diag
+    assert diag["file_mismatches"] == []
+
+
+def _build_hf_cache_snapshot(tmp_path: Path) -> tuple[Path, Path]:
+    """The huggingface_hub cache layout: real files in blobs/, and a
+    snapshot directory of relative symlinks pointing at them."""
+    src = _build_tiny_model_dir(tmp_path)
+    root = tmp_path / "models--org--tiny"
+    blobs = root / "blobs"
+    snap = root / "snapshots" / "0123abc"
+    blobs.mkdir(parents=True)
+    snap.mkdir(parents=True)
+    for f in src.iterdir():
+        blob = blobs / (f.name + ".blob")
+        blob.write_bytes(f.read_bytes())
+        (snap / f.name).symlink_to(Path("..") / ".." / "blobs" / blob.name)
+    return snap, blobs
+
+
+@needs_crypto
+def test_sign_pins_files_behind_symlinks(tmp_path):
+    snap, _blobs = _build_hf_cache_snapshot(tmp_path)
+    _sign(snap)
+    parsed = json.loads((snap / "weightprobe-manifest.json").read_bytes())
+    names = sorted(f["name"] for f in parsed["files"])
+    assert names == ["config.json", "model.safetensors"]
+
+
+@needs_crypto
+def test_verify_detects_an_edit_behind_a_symlink(tmp_path):
+    snap, blobs = _build_hf_cache_snapshot(tmp_path)
+    pub = _sign(snap)
+    blob = blobs / "model.safetensors.blob"
+    data = bytearray(blob.read_bytes())
+    data[-1] ^= 0xFF
+    blob.write_bytes(bytes(data))
+    ok, diag = verify_model_signature(snap, pub)
+    assert ok is False
+    assert [m["file"] for m in diag["file_mismatches"]] == ["model.safetensors"]
+    assert diag["file_mismatches"][0]["issue"] == "hash_mismatch"
+
+
+@needs_crypto
+def test_sign_refuses_a_directory_with_nothing_to_pin(tmp_path):
+    d = tmp_path / "empty"
+    d.mkdir()
+    priv, _pub = generate_keypair()
+    with pytest.raises(ValueError, match="no files"):
+        write_signed_manifest(d, priv)
+    assert not (d / "weightprobe-manifest.json").exists()
+
+
+@needs_crypto
+def test_verify_rejects_a_manifest_that_pins_no_files(tmp_path):
+    """A validly signed manifest with an empty file list must not verify:
+    it is what defect 9 produced on every symlinked layout."""
+    d = tmp_path / "m"
+    d.mkdir()
+    priv, pub = generate_keypair()
+    manifest = WeightprobeManifest(
+        schema_version="weightprobe-manifest-v1", weightprobe_version="0.4.3",
+        model_dir=str(d), structural_hash="0" * 64,
+        created_at="2026-12-24T00:00:00Z", publisher={}, files=[],
+    )
+    (d / "weightprobe-manifest.json").write_bytes(manifest.canonical_json())
+    (d / "weightprobe-manifest.sig").write_bytes(sign_manifest(manifest, priv))
+    ok, diag = verify_model_signature(d, pub)
+    assert diag["signature_valid"] is True
+    assert ok is False
+    assert {"file": None, "issue": "manifest_pins_no_files"} in diag["file_mismatches"]
+
+
+@needs_crypto
+def test_cli_verify_signed_exits_1_on_an_added_file(tmp_path, capsys):
+    from weightprobe.cli import main
+    d = _build_tiny_model_dir(tmp_path)
+    priv, pub = generate_keypair()
+    write_signed_manifest(d, priv)
+    (tmp_path / "pub.pem").write_bytes(pub)
+    assert main(["verify-signed", str(d), "--pubkey", str(tmp_path / "pub.pem")]) == 0
+    (d / "loader.py").write_text("print('placeholder')\n")
+    assert main(["verify-signed", str(d), "--pubkey", str(tmp_path / "pub.pem")]) == 1
+    out = capsys.readouterr().out
+    assert "INVALID" in out and "loader.py" in out and "unexpected" in out

@@ -116,28 +116,44 @@ _EXCLUDED_NAMES = {
 _EXCLUDED_DIRS = {".git", ".cache", "__pycache__", ".ipynb_checkpoints"}
 
 
-def _enumerate_artifacts(model_dir: Path) -> list[FileEntry]:
-    """Hash every shipped file under model_dir, excluding only VCS/editor
-    noise and weightprobe's own manifest and signature.
+def _artifact_paths(model_dir: Path) -> list[tuple[str, Path]]:
+    """(manifest name, path) for every shipped file under model_dir,
+    excluding only VCS/editor noise and weightprobe's own manifest and
+    signature. `sign` pins exactly this set, and `verify-signed` compares the
+    directory against it, so the two can never disagree about what counts.
 
-    Note for callers upgrading: a manifest built before this change did not
-    cover weight files, so signatures made against one must be regenerated.
+    Defect 9 in docs/10: symlinks used to be skipped. On a HuggingFace cache
+    snapshot every file is a symlink into ../../blobs/, so `sign` pinned no
+    files and `verify-signed` stayed VALID however the weights changed. A
+    symlink to a regular file is now pinned under the link's name, with the
+    hash of the file it points to, because that is what a model loader reads.
+    `is_file()` follows the link, and is False for dangling links, links to
+    directories and device files, which are not pinned.
     """
-    out: list[FileEntry] = []
+    out: list[tuple[str, Path]] = []
     for path in sorted(model_dir.rglob("*")):
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file():
             continue
         rel_parts = path.relative_to(model_dir).parts
         if any(part in _EXCLUDED_DIRS for part in rel_parts[:-1]):
             continue
         if path.name in _EXCLUDED_NAMES:
             continue
-        out.append(FileEntry(
-            name=path.relative_to(model_dir).as_posix(),
-            size=path.stat().st_size,
-            sha256=_sha256_of_file(path),
-        ))
+        out.append((path.relative_to(model_dir).as_posix(), path))
     return out
+
+
+def _enumerate_artifacts(model_dir: Path) -> list[FileEntry]:
+    """Hash every shipped file under model_dir (see `_artifact_paths`).
+
+    Note for callers upgrading: manifests built before 0.4.0 did not cover
+    weight files, and manifests built before 0.5.0 on a symlinked layout
+    pinned nothing, so signatures made against either must be regenerated.
+    """
+    return [
+        FileEntry(name=name, size=path.stat().st_size, sha256=_sha256_of_file(path))
+        for name, path in _artifact_paths(model_dir)
+    ]
 
 
 # ---- Sign / verify ---------------------------------------------------------
@@ -211,6 +227,13 @@ def write_signed_manifest(
     Returns (manifest_path, signature_path)."""
     model_dir = Path(model_dir)
     manifest = build_manifest(model_dir, publisher=publisher)
+    if not manifest.files:
+        # A manifest that pins nothing verifies as VALID whatever the
+        # directory holds (defect 9 in docs/10), so never write one.
+        raise ValueError(
+            f"no files to sign in {model_dir}: refusing to write a manifest "
+            "that pins nothing"
+        )
     canonical = manifest.canonical_json()
     sig = sign_manifest(manifest, private_key_pem)
 
@@ -233,16 +256,34 @@ def load_manifest(model_dir: Path | str) -> tuple[bytes, dict, bytes]:
 def verify_model_signature(
     model_dir: Path | str, public_key_pem: bytes,
 ) -> tuple[bool, dict]:
-    """Verify both:
-      (a) the signature is valid for the manifest bytes on disk; AND
-      (b) the per-file sha256 hashes in the manifest match the actual files.
-    Returns (overall_ok, diagnostic_dict)."""
+    """Verify all of:
+      (a) the signature is valid for the manifest bytes on disk;
+      (b) the per-file sha256 hashes in the manifest match the actual files;
+      (c) the directory holds no file the manifest does not name
+          (issue "unexpected"), using the same exclusions `sign` uses;
+      (d) the manifest pins at least one file (issue
+          "manifest_pins_no_files").
+    Returns (overall_ok, diagnostic_dict).
+
+    (c) is defect 8 in docs/10: only (a) and (b) used to be checked, so a
+    file ADDED after signing, such as a loader.py beside signed weights,
+    still verified as VALID. (d) closes the empty manifests defect 9 wrote
+    on symlinked layouts, which (b) and (c) pass vacuously.
+    """
     model_dir = Path(model_dir)
     m_bytes, parsed, sig = load_manifest(model_dir)
     sig_ok = verify_signature(m_bytes, sig, public_key_pem)
 
     diag: dict = {"signature_valid": sig_ok, "file_mismatches": []}
-    for entry in parsed.get("files", []):
+    entries = parsed.get("files", [])
+    if not entries:
+        diag["file_mismatches"].append(
+            {"file": None, "issue": "manifest_pins_no_files"})
+    pinned = {entry["name"] for entry in entries}
+    for name, _path in _artifact_paths(model_dir):
+        if name not in pinned:
+            diag["file_mismatches"].append({"file": name, "issue": "unexpected"})
+    for entry in entries:
         path = model_dir / entry["name"]
         if not path.is_file():
             diag["file_mismatches"].append(

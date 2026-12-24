@@ -495,7 +495,11 @@ def _cmd_keygen(args: argparse.Namespace) -> int:
 def _cmd_sign(args: argparse.Namespace) -> int:
     priv_pem = args.key.read_bytes()
     publisher = json.loads(args.publisher) if args.publisher else None
-    mpath, spath = write_signed_manifest(args.model_dir, priv_pem, publisher=publisher)
+    try:
+        mpath, spath = write_signed_manifest(args.model_dir, priv_pem, publisher=publisher)
+    except ValueError as exc:
+        print(f"weightprobe-sign-v1 REFUSED: {exc}", file=sys.stderr)
+        return 1
     print(f"weightprobe-sign-v1")
     print(f"  manifest:  {mpath}")
     print(f"  signature: {spath}")
