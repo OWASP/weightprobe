@@ -598,9 +598,10 @@ def _cmd_rev_trigger(args: argparse.Namespace) -> int:
 
 
 def _cmd_keygen(args: argparse.Namespace) -> int:
-    priv, pub = generate_keypair()
-    args.priv.write_bytes(priv)
-    args.pub.write_bytes(pub)
+    from weightprobe.signing import write_keypair
+    # write_keypair checks both paths before it imports cryptography, so a
+    # bad argument is not masked by a missing extra.
+    write_keypair(args.priv, args.pub, force=args.force)
     print(f"weightprobe-keygen-v1")
     print(f"  private key: {args.priv}")
     print(f"  public key:  {args.pub}")
@@ -608,33 +609,77 @@ def _cmd_keygen(args: argparse.Namespace) -> int:
 
 
 def _cmd_sign(args: argparse.Namespace) -> int:
+    publisher = None
+    if args.publisher:
+        try:
+            publisher = json.loads(args.publisher)
+        except RecursionError as exc:
+            raise WeightprobeError("--publisher is nested too deeply to parse") from exc
+        except ValueError as exc:
+            raise WeightprobeError(f"--publisher is not valid JSON: {exc}") from exc
+        if not isinstance(publisher, dict):
+            raise WeightprobeError(
+                "--publisher must be a JSON object, for example "
+                "'{\"name\": \"publisher.example\"}'")
     priv_pem = args.key.read_bytes()
-    publisher = json.loads(args.publisher) if args.publisher else None
+    report: dict = {}
     try:
-        mpath, spath = write_signed_manifest(args.model_dir, priv_pem, publisher=publisher)
+        mpath, spath = write_signed_manifest(
+            args.model_dir, priv_pem, publisher=publisher, report=report)
     except ValueError as exc:
         print(f"weightprobe-sign-v1 REFUSED: {exc}", file=sys.stderr)
         return 1
+    # Content verify-signed is known to reject. The signature is still
+    # written (the publisher may clean up and re-sign), but never silently.
+    risky = report.get("unpinned_executable") or []
+    for name in risky:
+        print(f"weightprobe sign: warning: {name} is executable content in a "
+              "directory sign does not pin: verify-signed will report it as "
+              "unpinned_executable and the model as INVALID", file=sys.stderr)
     print(f"weightprobe-sign-v1")
     print(f"  manifest:  {mpath}")
     print(f"  signature: {spath}")
+    if "n_files" in report:
+        print(f"  files pinned: {report['n_files']}")
+    unpinned = report.get("unpinned") or []
+    if unpinned:
+        print(f"  not pinned (excluded directories and names): {len(unpinned)}")
+        for name in unpinned[:5]:
+            print(f"    {name}")
+        if len(unpinned) > 5:
+            print(f"    ... and {len(unpinned) - 5} more")
     return 0
 
 
 def _cmd_verify_signed(args: argparse.Namespace) -> int:
+    from weightprobe.signing import _BadKey
     pub_pem = args.pubkey.read_bytes()
-    ok, diag = verify_model_signature(args.model_dir, pub_pem)
+    try:
+        ok, diag = verify_model_signature(args.model_dir, pub_pem)
+    except _BadKey as exc:
+        raise WeightprobeError(f"cannot use public key {args.pubkey}: {exc}") from exc
     if args.json:
         print(json.dumps({"ok": ok, "diagnostics": diag},
                          indent=2 if args.pretty else None))
     else:
         verdict = "VALID ✓" if ok else "INVALID ✗"
         print(f"weightprobe-verify-signed-v1 {verdict}")
-        print(f"  signature: {'valid' if diag['signature_valid'] else 'INVALID'}")
-        if diag["file_mismatches"]:
-            print(f"  file mismatches: {len(diag['file_mismatches'])}")
-            for m in diag["file_mismatches"][:5]:
-                print(f"    {m}")
+        if diag["signature_valid"]:
+            sig_state = "valid"
+        elif any(m["issue"] in ("manifest_missing", "manifest_malformed",
+                                "signature_missing")
+                 for m in diag["file_mismatches"]):
+            sig_state = "not checked"
+        else:
+            sig_state = "INVALID"
+        print(f"  signature: {sig_state}")
+        mismatches = diag["file_mismatches"]
+        if mismatches:
+            print(f"  file mismatches: {len(mismatches)}")
+            for m in mismatches[:10]:
+                print(f"    {_one_line(repr(m))}")
+            if len(mismatches) > 10:
+                print(f"    ... and {len(mismatches) - 10} more")
         # Say what was not covered. A verdict that silently skips part of the
         # directory is the fail-open case the security policy names, so the
         # count is printed even when the model is VALID.
@@ -642,7 +687,7 @@ def _cmd_verify_signed(args: argparse.Namespace) -> int:
         if unpinned:
             print(f"  not pinned, and not verified: {len(unpinned)}")
             for name in unpinned[:5]:
-                print(f"    {name}")
+                print(f"    {_one_line(name)}")
             if len(unpinned) > 5:
                 print(f"    ... and {len(unpinned) - 5} more")
     return 0 if ok else 1
@@ -651,12 +696,33 @@ def _cmd_verify_signed(args: argparse.Namespace) -> int:
 def _cmd_aibom(args: argparse.Namespace) -> int:
     bom = emit_aibom(args.model_dir, include_scan_results=not args.fast)
     text = json.dumps(bom, indent=2 if args.pretty else None)
+    props = {p["name"]: p["value"] for c in bom["components"]
+             for p in c.get("properties", [])}
+    # BOM properties that carry a failed sub-scan, and the mode they belong to.
+    subscan_errors = {
+        "weightprobe.spectral_error": "spectral",
+        "weightprobe.payload_shape_error": "payload-shape",
+    }
+    failed = [(scan, props[name]) for name, scan in subscan_errors.items()
+              if name in props]
+    for scan, reason in failed:
+        print(f"weightprobe aibom: warning: {scan} sub-scan failed: "
+              f"{_one_line(reason)}. The BOM has no {scan} findings.",
+              file=sys.stderr)
+    skipped = props.get("weightprobe.not_inventoried")
+    if skipped:
+        print(f"weightprobe aibom: warning: not inventoried: {_one_line(skipped)}",
+              file=sys.stderr)
     if args.out:
-        args.out.write_text(text)
+        args.out.write_text(text, encoding="utf-8")
         print(f"weightprobe-aibom-v1")
         print(f"  saved: {args.out}")
         print(f"  components: {len(bom['components'])}")
         print(f"  vulnerabilities: {len(bom['vulnerabilities'])}")
+        for scan, reason in failed:
+            print(f"  {scan}: failed ({_one_line(reason)})")
+        if skipped:
+            print(f"  not inventoried: {_one_line(skipped)}")
     else:
         print(text)
     return 0
@@ -911,6 +977,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Output path for the private key (PEM, PKCS8).")
     kg.add_argument("--pub", required=True, type=Path,
                     help="Output path for the public key (PEM).")
+    kg.add_argument("--force", action="store_true",
+                    help="Replace key files that already exist (default: refuse).")
     kg.set_defaults(func=_cmd_keygen)
 
     sg = sub.add_parser("sign",
@@ -920,7 +988,7 @@ def build_parser() -> argparse.ArgumentParser:
     sg.add_argument("--key", required=True, type=Path,
                     help="Path to ed25519 private key (PEM).")
     sg.add_argument("--publisher", type=str, default=None,
-                    help="JSON string with publisher metadata to embed in the manifest.")
+                    help="JSON object with publisher metadata to embed in the manifest.")
     sg.set_defaults(func=_cmd_sign)
 
     vs = sub.add_parser("verify-signed",
