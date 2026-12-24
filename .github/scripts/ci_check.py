@@ -90,11 +90,50 @@ def check_skips(extras_arg: str, junit_path: str) -> int:
     return 1 if failed else 0
 
 
+# The version line of the [project] table, written the one way this project
+# writes it: `version = "X"` at the start of a line, nothing else on the line
+# but an optional comment. Used only where tomllib does not exist.
+_VERSION_LINE = re.compile(r'version[ \t]*=[ \t]*"([^"\\]+)"[ \t]*(?:#.*)?')
+
+
+def _version_by_regex(text: str) -> str:
+    """The project version without a TOML parser (Python 3.10 has no tomllib).
+
+    Deliberately strict. Anything but exactly one plain version line inside
+    [project] is an error, because a wrong guess here would make the check
+    compare the installed package against the wrong number.
+    """
+    found: list[str] = []
+    in_project = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_project = stripped == "[project]"
+            continue
+        if in_project:
+            m = _VERSION_LINE.fullmatch(line)
+            if m:
+                found.append(m.group(1))
+    if len(found) != 1:
+        raise SystemExit(
+            "FAIL cannot read the version from pyproject.toml: expected exactly one "
+            f'`version = "..."` line in the [project] table, found {len(found)}'
+        )
+    return found[0]
+
+
+def pyproject_version(path: Path = Path("pyproject.toml")) -> str:
+    text = path.read_text(encoding="utf-8")
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        return _version_by_regex(text)
+    return tomllib.loads(text)["project"]["version"]
+
+
 def check_installed() -> int:
     """The installed package, not the source tree, is what the tests import,
     and it reports the version in pyproject.toml (0.4.1 reported 0.4.0)."""
-    import tomllib
-
     import weightprobe
 
     failed = False
@@ -103,7 +142,7 @@ def check_installed() -> int:
     print(f"{'FAIL' if in_src else 'ok  '} weightprobe imported from {where}")
     failed |= in_src
 
-    want = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+    want = pyproject_version()
     out = subprocess.run(["weightprobe", "--version"], capture_output=True, text=True)
     got = out.stdout.strip()
     ok = out.returncode == 0 and got == f"weightprobe {want}"

@@ -131,16 +131,20 @@ def _per_tensor_diff(target_t: np.ndarray, baseline_t: np.ndarray) -> dict[str, 
     internally for cosine."""
     assert target_t.shape == baseline_t.shape, "shape mismatch: caller error"
     delta = target_t - baseline_t
-    l2 = float(np.linalg.norm(delta.ravel()))
-    base_norm = float(np.linalg.norm(baseline_t.ravel()))
-    rel_l2 = l2 / max(base_norm, 1e-12)
     max_abs = float(np.max(np.abs(delta)))
 
-    # Cosine similarity on flattened vectors.
+    # Norms and the dot product are taken on float64, and the difference is
+    # formed after the cast. On float32 the result depends on how the BLAS
+    # library orders its additions, so the same input printed l2_distance
+    # 402.199677 on macOS (Accelerate) and 402.199707 on Linux (OpenBLAS).
     a = target_t.ravel().astype(np.float64)
     b = baseline_t.ravel().astype(np.float64)
+    l2 = float(np.linalg.norm(a - b))
     a_norm = float(np.linalg.norm(a))
     b_norm = float(np.linalg.norm(b))
+    rel_l2 = l2 / max(b_norm, 1e-12)
+
+    # Cosine similarity on flattened vectors.
     if a_norm < 1e-12 or b_norm < 1e-12:
         cos_sim = 0.0
     else:

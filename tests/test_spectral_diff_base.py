@@ -3,14 +3,10 @@ from __future__ import annotations
 
 import json
 import struct
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
-
-_REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(_REPO))
 
 from weightprobe.spectral import (
     _bottleneck_shape_signal,
@@ -156,6 +152,40 @@ def test_per_tensor_diff_identical():
     assert metrics["l2_distance"] == 0.0
     assert metrics["cosine_distance"] < 1e-9
     assert metrics["max_abs_delta"] == 0.0
+
+
+@pytest.mark.parametrize("shape", [(1,), (3,), (5, 7), (257, 129)])
+def test_per_tensor_diff_metrics_match_float64_reference(shape):
+    """l2_distance, relative_l2 and the cosine are computed on float64, and
+    the difference is formed after the cast.
+
+    On float32 the norm depends on the order in which the BLAS library adds
+    the squares, so the same input printed 402.199677 on macOS (Accelerate)
+    and 402.199707 on Linux (OpenBLAS). The reference here is an exactly
+    rounded sum (math.fsum) of float64 squares, which no BLAS is involved in.
+
+    The small shapes matter: a float32 subtraction rounds each element, and
+    over a few elements that error does not average out, so a difference
+    formed before the cast misses the tolerance there.
+    """
+    import math
+    rng = np.random.default_rng(7)
+    base = rng.standard_normal(shape).astype(np.float32)
+    target = (3.0 * rng.standard_normal(shape)).astype(np.float32)
+
+    a = target.astype(np.float64).ravel()
+    b = base.astype(np.float64).ravel()
+    ref_l2 = math.sqrt(math.fsum(((a - b) ** 2).tolist()))
+    ref_base = math.sqrt(math.fsum((b ** 2).tolist()))
+    ref_target = math.sqrt(math.fsum((a ** 2).tolist()))
+    ref_cos_dist = 1.0 - math.fsum((a * b).tolist()) / (ref_target * ref_base)
+
+    got = _per_tensor_diff(target, base)
+    assert got["l2_distance"] == pytest.approx(ref_l2, rel=1e-9, abs=0)
+    assert got["relative_l2"] == pytest.approx(ref_l2 / ref_base, rel=1e-9, abs=0)
+    assert got["cosine_distance"] == pytest.approx(ref_cos_dist, rel=1e-9, abs=1e-15)
+    # Unchanged by this: the largest single difference, taken as before.
+    assert got["max_abs_delta"] == float(np.max(np.abs(target - base)))
 
 
 def test_per_tensor_diff_modified():

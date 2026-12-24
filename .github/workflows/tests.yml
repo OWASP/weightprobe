@@ -28,6 +28,8 @@ jobs:
           - { os: ubuntu-latest, python: "3.10", extras: "dev" }
           - { os: ubuntu-latest, python: "3.11", extras: "dev" }
           - { os: ubuntu-latest, python: "3.12", extras: "dev" }
+          - { os: ubuntu-latest, python: "3.13", extras: "dev" }
+          - { os: ubuntu-latest, python: "3.14", extras: "dev" }
           - { os: macos-latest, python: "3.12", extras: "dev" }
           # The signing extra on Linux. mlx does not install off Apple Silicon.
           - { os: ubuntu-latest, python: "3.12", extras: "dev,signing" }

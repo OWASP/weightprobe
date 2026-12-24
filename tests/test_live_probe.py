@@ -1,14 +1,8 @@
 """Tests for weightprobe live-probe mode (runtime activation anomaly detector)."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import pytest
-
-_REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(_REPO))
 
 from weightprobe.live_probe import (
     LayerBaseline,

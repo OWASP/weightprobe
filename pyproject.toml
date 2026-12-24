@@ -26,6 +26,8 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Security",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
@@ -68,7 +70,7 @@ Issues       = "https://github.com/OWASP/weightprobe/issues"
 Changelog    = "https://github.com/OWASP/weightprobe/blob/main/CHANGELOG.md"
 
 [project.scripts]
-weightprobe = "weightprobe.cli:main"
+weightprobe = "weightprobe.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

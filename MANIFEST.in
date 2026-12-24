@@ -1,0 +1,10 @@
+# What goes into the source distribution beyond the setuptools defaults.
+#
+# The test suite stays out. setuptools would ship tests/test_*.py by default
+# but not tests/corpus/, which the tests need at collection time, so pytest
+# run from an unpacked sdist died before running anything. The tests live in
+# the repository, and CI runs them against the built wheel.
+prune tests
+
+include CHANGELOG.md
+include security.md
