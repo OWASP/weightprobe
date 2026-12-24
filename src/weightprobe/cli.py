@@ -56,24 +56,39 @@ from weightprobe.signing import (
 
 
 def _cmd_hash(args: argparse.Namespace) -> int:
-    from weightprobe.hash import validate_safetensors_offsets
+    from weightprobe.hash import safetensors_entries, validate_safetensors_offsets
     digest, fp = compute_hash(args.model_dir)
 
     # Defect 5 in docs/10: `data_offsets` was parsed and never checked
     # against the declared shape and dtype. Reported here rather than folded
     # into the hash, because an inconsistent offset table is a finding about
-    # the file, not a structural difference between two models.
+    # the file, not a structural difference between two models. The same
+    # files as the hash: recursive, any case, keyed by relative path.
     offset_problems: dict[str, list[str]] = {}
-    for st in sorted(args.model_dir.glob("*.safetensors")):
+    for entry in safetensors_entries(args.model_dir):
         try:
-            found = validate_safetensors_offsets(st)
+            found = validate_safetensors_offsets(entry.path)
         except (OSError, ValueError) as exc:
             found = [f"could not validate: {type(exc).__name__}: {exc}"]
         if found:
-            offset_problems[st.name] = found
+            offset_problems[entry.rel] = found
+
+    warnings: list[str] = []
+    if not fp["total_tensors"]:
+        warnings.append(
+            "no tensors found (no safetensors file, or only empty ones): this "
+            "hash covers no weights, only config and file names"
+        )
+    for w in warnings:
+        # stderr, so the first stdout line stays `weightprobe-hash-v2 <digest>`
+        # for scripts that cut the digest out of it.
+        print(f"weightprobe hash: WARNING: {w}", file=sys.stderr)
 
     if args.json:
         out = {"hash": digest, "fingerprint": fp} if args.full else {"hash": digest}
+        out["total_tensors"] = fp["total_tensors"]
+        if warnings:
+            out["warnings"] = warnings
         if offset_problems:
             out["offset_problems"] = offset_problems
         print(json.dumps(out, indent=2 if args.pretty else None))
@@ -88,6 +103,8 @@ def _cmd_hash(args: argparse.Namespace) -> int:
                 print(f"  adapters: {', '.join(fp['adapters'])}")
             idx = fp.get("shard_index")
             if idx:
+                print(f"  shard index: {idx['filename']} ({idx.get('n_entries', 0)} entries)")
+            for idx in fp.get("nested_shard_indexes") or []:
                 print(f"  shard index: {idx['filename']} ({idx.get('n_entries', 0)} entries)")
         if offset_problems:
             n = sum(len(v) for v in offset_problems.values())
@@ -123,6 +140,10 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                     print(f"    {k}: target={v['target']}, baseline={v['baseline']}")
                 elif k == "total_tensors_changed":
                     print(f"    {k}: baseline={v['baseline']} -> target={v['target']}")
+                elif k in ("shard_index_changed", "nested_shard_indexes_changed"):
+                    print(f"    {k}:")
+                    for field, delta in v.items():
+                        print(f"      {field}: {delta}")
                 else:
                     print(f"    {k}: {v}")
     return 0 if result.match else 1
@@ -141,20 +162,32 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     floor = severity_rank[args.severity]
     flagged = [f for f in rep.findings if severity_rank[f.severity] >= floor]
     fail = bool(flagged)
+    verdict = "CLEAN" if rep.is_clean else ("FLAGGED" if fail else "CLEAN-at-floor")
 
     if args.json:
         d = rep.to_dict()
         d["findings"] = [f.to_dict() for f in flagged]
         d["severity_floor"] = args.severity
+        # n_files_flagged counts files at every severity, findings only those
+        # at the floor. These two say which one decided the exit code.
+        d["verdict"] = verdict
+        d["n_files_flagged_at_floor"] = len(flagged)
         print(json.dumps(d, indent=2 if args.pretty else None))
     else:
-        verdict = "CLEAN ✓" if rep.is_clean else ("FLAGGED ✗" if fail else "CLEAN-at-floor")
-        print(f"weightprobe-inventory-v1 {verdict}  ({args.model_dir})")
+        shown = {"CLEAN": "CLEAN ✓", "FLAGGED": "FLAGGED ✗"}.get(verdict, verdict)
+        print(f"weightprobe-inventory-v1 {shown}  ({args.model_dir})")
         print(f"  {rep.n_files_allowed}/{rep.n_files_total} files allowed; "
               f"{rep.n_files_flagged} flagged "
               f"({sum(1 for f in rep.findings if f.severity == 'HIGH')} HIGH / "
               f"{sum(1 for f in rep.findings if f.severity == 'MEDIUM')} MEDIUM / "
               f"{sum(1 for f in rep.findings if f.severity == 'LOW')} LOW)")
+        if rep.n_paths_skipped:
+            print(f"  skipped {rep.n_paths_skipped} path(s) inside .git: objects, refs, "
+                  "logs and other data git never executes (hooks, config and the "
+                  "rest of .git were checked)")
+        if rep.n_git_hook_samples:
+            print(f"  allowed {rep.n_git_hook_samples} git hook sample(s) (*.sample): "
+                  "git never runs them")
         for f in flagged:
             print(f"  [{f.severity}] {f.relative_path}  ({f.size_bytes} bytes) - {f.reason}")
     return 1 if fail else 0

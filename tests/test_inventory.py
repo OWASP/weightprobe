@@ -165,16 +165,22 @@ def test_nested_loader_in_subdir_still_caught(tmp_path: Path) -> None:
     assert f.relative_path == "scripts/evil.py"
 
 
-def test_hidden_dotgit_dir_ignored(tmp_path: Path) -> None:
-    """`.git/`, `.cache/` etc. aren't part of the served repo and shouldn't be scanned."""
+def test_dotgit_internals_skipped_but_hooks_checked(tmp_path: Path) -> None:
+    """Data inside `.git/` that git never executes is skipped (and counted).
+    Hooks are classified and the config is parsed for command keys. Until
+    0.6 every dot-path was skipped, which also hid `.loader.py`."""
     _make_legit_repo(tmp_path)
     git = tmp_path / ".git"
     git.mkdir()
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
     (git / "config").write_text("[core]")
     (git / "hooks").mkdir()
     (git / "hooks" / "post-commit").write_text("#!/bin/sh\necho")
     rep = scan_inventory(tmp_path)
-    assert rep.is_clean  # .git ignored despite containing a "script"
+    assert rep.n_paths_skipped == 1  # .git/HEAD
+    assert ".git/config" in rep.allowed_files
+    assert [f.relative_path for f in rep.findings] == [".git/hooks/post-commit"]
+    assert rep.findings[0].severity == "HIGH"
 
 
 def test_report_serializes_to_json(tmp_path: Path) -> None:
@@ -191,7 +197,10 @@ def test_report_serializes_to_json(tmp_path: Path) -> None:
 
 
 def test_missing_dir_raises(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
+    # CouldNotRead since 0.6 (the CLI turns it into exit 2), FileNotFoundError
+    # before.
+    from weightprobe.errors import CouldNotRead
+    with pytest.raises(CouldNotRead):
         scan_inventory(tmp_path / "does-not-exist")
 
 
