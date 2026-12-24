@@ -26,6 +26,17 @@ All notable changes to `weightprobe` are documented here. The project follows [K
   change with them. Rule IDs, severities and exit codes are unchanged, so
   match on `rule_id`, not on `reason` text.
 
+### Added
+
+- A GitHub Actions test workflow, run on every pull request and push to
+  `main`. It tests the base install with no extras on Linux (Python 3.10 to
+  3.12) and macOS, the `signing` extra on Linux, all extras on Apple Silicon
+  (Python 3.10 and 3.12), and the built wheel installed on its own. Each job
+  checks that it has exactly the extras it claims, and fails if any test was
+  skipped for an extra it installed. The wheel job also checks that
+  `weightprobe --version` matches `pyproject.toml`, the 0.4.1 defect. Actions
+  are pinned to commit SHAs.
+
 ### Fixed: `spectral` and `diff-base` crashed without mlx
 
 - **Both modes required mlx, which installs only on Apple Silicon**, while

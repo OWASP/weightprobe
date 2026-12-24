@@ -41,6 +41,13 @@ at one:
 
 Run them if your change touches `scan` or `live-probe`.
 
+Every pull request also runs the [tests workflow](.github/workflows/tests.yml):
+the base install with no extras on Linux (Python 3.10 to 3.12) and macOS, the
+`signing` extra on Linux, everything on Apple Silicon, and the built wheel.
+Each job checks that it has exactly the extras it claims, and fails if a test
+was skipped for an extra it installed. A change that only passes with mlx
+installed fails the base-install jobs.
+
 ## What a change must include
 
 ### Every detection claim has a test
@@ -60,8 +67,8 @@ passed against the broken code does not prove the fix.
 
 A new mode must document its blind spots in a "does NOT catch" section of its
 module docstring. Several existing modes already have one (`mcp`,
-`pickle-deep`, `deser-scan`, `spectral`, `diff-base`); adding one to the modes
-that do not is a welcome contribution. If your change narrows or widens a
+`pickle-deep`, `deser-scan`, `spectral`, `diff-base`), and adding one to the
+modes that do not is a welcome contribution. If your change narrows or widens a
 blind spot, update the docstring in the same pull request.
 
 ### New evasions go in the H5\* report

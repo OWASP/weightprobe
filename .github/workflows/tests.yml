@@ -1,0 +1,112 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }} / [${{ matrix.extras }}]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Base install, no optional extras: every mode except scan and
+          # live-probe must work here. This is the job that would have caught
+          # spectral and diff-base requiring mlx.
+          - { os: ubuntu-latest, python: "3.10", extras: "dev" }
+          - { os: ubuntu-latest, python: "3.11", extras: "dev" }
+          - { os: ubuntu-latest, python: "3.12", extras: "dev" }
+          - { os: macos-latest, python: "3.12", extras: "dev" }
+          # The signing extra on Linux. mlx does not install off Apple Silicon.
+          - { os: ubuntu-latest, python: "3.12", extras: "dev,signing" }
+          # Everything, on Apple Silicon, where mlx installs.
+          - { os: macos-latest, python: "3.10", extras: "dev,full" }
+          - { os: macos-latest, python: "3.12", extras: "dev,full" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install weightprobe[${{ matrix.extras }}]
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[${{ matrix.extras }}]"
+
+      - name: Check the job has the extras it claims, and no others
+        run: python .github/scripts/ci_check.py env "${{ matrix.extras }}"
+
+      - name: Run the tests
+        run: python -m pytest -rs --junitxml=junit.xml
+
+      - name: Check no test was skipped for an extra this job installed
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/ci_check.py skips "${{ matrix.extras }}" junit.xml
+
+  wheel:
+    # Tests the built package rather than the source tree: what
+    # `pip install weightprobe` would give a user.
+    name: built wheel / ubuntu-latest / Python 3.12
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build the sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check --strict dist/*
+
+      - name: Check the wheel carries LICENSE and NOTICE
+        run: |
+          python - <<'EOF'
+          import sys, zipfile, glob
+          whl = glob.glob("dist/*.whl")
+          assert len(whl) == 1, whl
+          names = zipfile.ZipFile(whl[0]).namelist()
+          missing = [f for f in ("LICENSE", "NOTICE") if not any(n.endswith("/licenses/" + f) for n in names)]
+          print("wheel:", whl[0])
+          print("missing:", missing or "none")
+          sys.exit(1 if missing else 0)
+          EOF
+
+      - name: Install the wheel, base dependencies only
+        run: |
+          python -m pip install dist/*.whl
+          python -m pip install pytest
+
+      - name: Check the installed package is the one under test
+        run: |
+          python .github/scripts/ci_check.py env "dev"
+          python .github/scripts/ci_check.py installed
+
+      - name: Run the tests against the installed wheel
+        run: |
+          mv src src.not-under-test
+          python -m pytest -rs --junitxml=junit.xml
+
+      - name: Check no test was skipped for an extra this job installed
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/ci_check.py skips "dev" junit.xml
