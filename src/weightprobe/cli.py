@@ -274,6 +274,8 @@ def _cmd_spectral(args: argparse.Namespace) -> int:
         print(f"  tensors skipped:         {fp.n_tensors_skipped}")
         print(f"  aggregate suspicion:     {fp.aggregate_suspicion:.3f}")
         print(f"  high-suspicion tensors:  {fp.n_tensors_high_suspicion}")
+        if fp.n_tensors_undecodable:
+            _print_undecodable(fp.tensors_undecodable, "dtype")
         if fp.n_tensors_high_suspicion > 0:
             print(f"\n  Top suspicious tensors (suspicion ≥ 0.5):")
             sus = sorted(fp.per_tensor, key=lambda t: -t.suspicion_score)
@@ -285,7 +287,22 @@ def _cmd_spectral(args: argparse.Namespace) -> int:
                       f"{t.n_singular_values} top1={t.top1_energy_fraction:.3f}")
     if not args.json:
         print(f"  flag threshold:          {args.threshold:.2f}")
+    # Fail closed: a gate must not pass a model it could not read.
+    if fp.n_tensors_undecodable:
+        return 1
     return 0 if fp.aggregate_suspicion < args.threshold else 1
+
+
+def _print_undecodable(entries: list[dict], dtype_key: str) -> None:
+    """Report tensors that could not be decoded, grouped by dtype, to stdout."""
+    by_dtype: dict[str, int] = {}
+    for e in entries:
+        by_dtype[e[dtype_key]] = by_dtype.get(e[dtype_key], 0) + 1
+    summary = ", ".join(f"{n} {d}" for d, n in sorted(by_dtype.items()))
+    print(f"  COULD NOT ANALYSE:       {len(entries)} tensor(s) with undecodable "
+          f"dtype ({summary}); failing closed")
+    for e in entries[:10]:
+        print(f"    ? {e['name']}  ({e[dtype_key]})")
 
 
 def _cmd_diff_base(args: argparse.Namespace) -> int:
@@ -295,9 +312,14 @@ def _cmd_diff_base(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(result.to_dict(), indent=2 if args.pretty else None))
     else:
-        verdict = "MATCH ✓" if result.n_tensors_modified == 0 and \
-                                  result.n_tensors_only_in_target == 0 and \
-                                  result.n_tensors_only_in_baseline == 0 else "DIFFERENCES FOUND ✗"
+        if result.n_tensors_undecodable:
+            verdict = "INCOMPLETE ✗"
+        elif result.n_tensors_modified == 0 and \
+                result.n_tensors_only_in_target == 0 and \
+                result.n_tensors_only_in_baseline == 0:
+            verdict = "MATCH ✓"
+        else:
+            verdict = "DIFFERENCES FOUND ✗"
         print(f"weightprobe-diff-base-v1 {verdict}")
         print(f"  target:   {result.target_dir}")
         print(f"  baseline: {result.baseline_dir}")
@@ -306,6 +328,8 @@ def _cmd_diff_base(args: argparse.Namespace) -> int:
         print(f"  tensors only in basline: {result.n_tensors_only_in_baseline}")
         print(f"  shape mismatches:        {result.n_tensors_shape_mismatch}")
         print(f"  modified (cos > {result.cosine_threshold}): {result.n_tensors_modified}")
+        if result.n_tensors_undecodable:
+            _print_undecodable(result.tensors_undecodable, "dtype_target")
         if result.n_tensors_only_in_target > 0:
             print(f"\n  Added tensors (first 10):")
             for n in result.tensors_only_in_target[:10]:
@@ -316,8 +340,10 @@ def _cmd_diff_base(args: argparse.Namespace) -> int:
             modified.sort(key=lambda t: -t.cosine_distance)
             for t in modified[:10]:
                 print(f"    cos_dist={t.cosine_distance:.6e}  rel_l2={t.relative_l2:.4e}  {t.name}")
+    # Undecodable tensors count against the verdict: fail closed.
     n_diffs = (result.n_tensors_only_in_target + result.n_tensors_only_in_baseline +
-               result.n_tensors_shape_mismatch + result.n_tensors_modified)
+               result.n_tensors_shape_mismatch + result.n_tensors_modified +
+               result.n_tensors_undecodable)
     return 0 if n_diffs == 0 else 1
 
 

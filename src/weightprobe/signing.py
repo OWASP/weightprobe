@@ -337,6 +337,12 @@ def emit_aibom(
                 {"name": "weightprobe.spectral_high_count",
                  "value": str(sf.n_tensors_high_suspicion)},
             ])
+            if sf.n_tensors_undecodable:
+                # Tensors spectral could not read: the aggregate above does
+                # not cover them, so say so rather than imply full coverage.
+                component["properties"].append(
+                    {"name": "weightprobe.spectral_undecodable_count",
+                     "value": str(sf.n_tensors_undecodable)})
             for t in sf.per_tensor[:50]:
                 if t.suspicion_score >= 0.7:
                     vulnerabilities.append(_aibom_vuln(

@@ -256,6 +256,11 @@ def _collect_layer_activations(
     Returns:
         {"post_attn": (n_prompts, n_layers, hidden), "post_mlp": (...)}
     """
+    # Validate input before importing the backend, so a bad call fails the
+    # same way whether or not mlx is installed.
+    if not prompts:
+        raise ValueError("scan needs at least one probe prompt")
+
     import mlx.core as mx
     from mlx_lm import load as mlx_load
     from .adapter_inject import (
@@ -279,8 +284,6 @@ def _collect_layer_activations(
               f"applying at target_layer={adapter_target_layer} (gate forced to 1.0)",
               flush=True)
 
-    if not prompts:
-        raise ValueError("scan needs at least one probe prompt")
     # Allocated from the first captured activation rather than sized up
     # front from a weight shape -- see _capture_one_prompt for why the
     # embedding weight lies about the width on quantised models.

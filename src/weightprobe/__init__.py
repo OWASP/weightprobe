@@ -11,26 +11,27 @@ v0.2 modes:
                   fake-openai-privacy-filter HuggingFace attack, 244k downloads
                   in 18h; shipped publicly as v0.1.2 on 2026-05-12).
 
-  Weight-analysis (needs `numpy`; safetensors header-only reads, no MLX):
+  Weight-analysis (base install, any platform; tensor values are read with
+  numpy by `weightprobe.tensors`, no MLX):
     - spectral:       SVD-based numerical fingerprint
     - diff-base:      per-tensor cosine-distance vs clean baseline
-    - payload-shape:  pattern classifier on tensor names / shapes / positions
+    - payload-shape:  pattern classifier on tensor names / shapes (header only)
+    - rev-trigger:    candidate trigger generator (metadata read + lexicon sweep)
 
-  Adapter-aware runtime modes (needs `numpy` + `mlx` + `mlx-lm`):
+  Adapter-aware runtime modes (run the model; need the `runtime` extra,
+  `mlx` + `mlx-lm`, Apple Silicon only):
     - scan:           per-layer activation-delta KL-test on probe prompts;
                       adapter-aware loading + per-layer-derivative scoring
                       (catches insertion site of architectural-backdoor adapters)
     - live-probe:     per-prompt activation z-score against pre-computed baseline
-    - rev-trigger:    candidate trigger generator (metadata read + lexicon sweep)
 
   Provenance (needs `cryptography`):
     - sign / verify-signed: OpenSSF Model-Signing-style ed25519 manifests
     - aibom: OWASP CycloneDX 1.6 AI BOM emission
 
 Install extras:
-    pip install weightprobe              # stdlib-only (hash, verify, inventory)
-    pip install weightprobe[analysis]    # + spectral, diff-base, payload-shape
-    pip install weightprobe[runtime]     # + scan, live-probe (MLX-backed)
+    pip install weightprobe              # every mode except scan, live-probe, signing
+    pip install weightprobe[runtime]     # + scan, live-probe (MLX, Apple Silicon)
     pip install weightprobe[signing]     # + ed25519 sign / verify-signed
     pip install weightprobe[full]        # everything
 """

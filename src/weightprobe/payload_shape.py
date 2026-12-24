@@ -35,9 +35,9 @@ from pathlib import Path
 # (0, 1) separates them; there is no evidence to move it.
 DEFAULT_FLAG_THRESHOLD = 0.70
 
-# mlx is lazy-imported inside _enumerate_safetensors so the module is
-# importable on machines without MLX (keeps `pip install weightprobe`
-# stdlib-only; install `weightprobe[runtime]` for MLX-backed analysis).
+# payload-shape reads safetensors headers only (via
+# weightprobe.hash.read_safetensors_header), never tensor values, so it needs
+# neither mlx nor the numpy tensor reader.
 
 
 # ---- Known transformer layout ----------------------------------------------

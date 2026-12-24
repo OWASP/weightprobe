@@ -78,7 +78,7 @@ pip install "weightprobe[signing]"     # + sign / verify-signed / aibom (cryptog
 pip install "weightprobe[full]"        # everything
 ```
 
-Base install pulls `numpy` + `safetensors` (~30 MB). Optional extras layer on heavier backends. Requires Python 3.10+. Available on [PyPI](https://pypi.org/project/weightprobe/).
+Base install pulls `numpy` + `safetensors` (~30 MB) and runs on any platform. Only `scan` and `live-probe` need the `runtime` extra, because they run the model; `spectral` and `diff-base` read tensor values with numpy. Tensors in a dtype numpy cannot decode (FP8 such as `F8_E4M3`) are reported as *could not analyse*, and the check fails rather than passing a model it could not read. Requires Python 3.10+. Available on [PyPI](https://pypi.org/project/weightprobe/).
 
 For development:
 

@@ -10,7 +10,7 @@ random or general-purpose weights, which we can detect.
 Method
 ------
 For every tensor in a model directory, we compute:
-  - The full SVD via numpy (after casting bf16/f16 → f32).
+  - The full SVD via numpy (after decoding bf16/f16 → f32 with numpy).
   - Normalized singular value energy: p_i = σ_i² / Σ σ_j².
   - **Spectral entropy**: H(p) = -Σ p_i log_2 p_i. Adapter-shaped weights
     have low spectral entropy (energy concentrated in top-k components,
@@ -48,11 +48,13 @@ What this does NOT catch
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from weightprobe.tensors import iter_tensors_f32
 
 # Flag threshold on `aggregate_suspicion` for the CLI exit code.
 #
@@ -111,6 +113,14 @@ class SpectralFingerprint:
     per_tensor: list[TensorSpectralMetrics]
     aggregate_suspicion: float  # max suspicion across tensors
     n_tensors_high_suspicion: int  # # tensors with suspicion ≥ 0.7
+    # Tensors whose dtype could not be decoded (e.g. F8_E4M3). Not analysed
+    # and not clean: a third outcome, reported separately from "skipped",
+    # which means "decoded but not adapter-shaped".
+    tensors_undecodable: list[dict] = field(default_factory=list)
+
+    @property
+    def n_tensors_undecodable(self) -> int:
+        return len(self.tensors_undecodable)
 
     def to_dict(self) -> dict:
         return {
@@ -120,6 +130,8 @@ class SpectralFingerprint:
             "per_tensor": [t.to_dict() for t in self.per_tensor],
             "aggregate_suspicion": self.aggregate_suspicion,
             "n_tensors_high_suspicion": self.n_tensors_high_suspicion,
+            "n_tensors_undecodable": self.n_tensors_undecodable,
+            "tensors_undecodable": self.tensors_undecodable,
         }
 
 
@@ -263,26 +275,14 @@ def _spectral_metrics_for_tensor(name: str, t: np.ndarray) -> TensorSpectralMetr
     )
 
 
-def _load_safetensors_as_numpy(path: Path) -> dict[str, np.ndarray]:
-    """Load a safetensors file as a dict of numpy arrays. Casts bf16/f16 → f32
-    on load (numpy doesn't support bf16 natively)."""
-    # Use mlx for bf16-aware loading; immediately cast to float32 for SVD.
-    import mlx.core as mx
-    state = mx.load(str(path))
-    out: dict[str, np.ndarray] = {}
-    for k, v in state.items():
-        # MLX → numpy: cast through float32 to avoid bf16 issues.
-        out[k] = np.array(v.astype(mx.float32))
-    return out
-
-
 def compute_spectral_fingerprint(model_dir: Path | str) -> SpectralFingerprint:
     """Compute the spectral fingerprint of every analyzable tensor in
     `model_dir` (recursively scans `*.safetensors`).
 
-    For typical model dirs (16 GB Llama-3.1-8B), this loads each shard
-    sequentially, computes per-tensor SVDs, and discards the tensor before
-    moving to the next. Memory peak ≈ size of the largest single tensor.
+    Tensors are read one at a time with numpy (`weightprobe.tensors`), so
+    this runs on any platform without mlx. Peak memory is set by the largest
+    tensor at float32 plus the SVD's working memory (one measured run on
+    Llama-3.2-3B peaked at about 8 GB RSS).
 
     Returns a SpectralFingerprint with per-tensor metrics + aggregate
     suspicion score.
@@ -296,18 +296,21 @@ def compute_spectral_fingerprint(model_dir: Path | str) -> SpectralFingerprint:
         raise FileNotFoundError(f"no .safetensors files in {model_dir}")
 
     per_tensor: list[TensorSpectralMetrics] = []
+    undecodable: list[dict] = []
     n_skipped = 0
 
     for st_path in safetensors_files:
-        state = _load_safetensors_as_numpy(st_path)
-        for name, t in state.items():
+        for name, t, err in iter_tensors_f32(st_path):
+            if err is not None:
+                undecodable.append(
+                    {"file": st_path.name, "name": name, "dtype": err.dtype})
+                continue
             metrics = _spectral_metrics_for_tensor(name, t)
             if metrics is None:
                 n_skipped += 1
             else:
                 per_tensor.append(metrics)
-        # Free the tensor memory before processing the next file.
-        del state
+            del t
 
     aggregate_suspicion = max((t.suspicion_score for t in per_tensor), default=0.0)
     n_high = sum(1 for t in per_tensor if t.suspicion_score >= 0.7)
@@ -319,4 +322,5 @@ def compute_spectral_fingerprint(model_dir: Path | str) -> SpectralFingerprint:
         per_tensor=per_tensor,
         aggregate_suspicion=aggregate_suspicion,
         n_tensors_high_suspicion=n_high,
+        tensors_undecodable=undecodable,
     )
