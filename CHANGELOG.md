@@ -4,15 +4,98 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+The first release from the OWASP repository. `spectral` and `diff-base` now
+run on any platform, every change is tested on Linux and macOS, and releases
+are uploaded to PyPI with Trusted Publishing. It also closes six ways a
+tampered artifact could pass a gate, or be scored on a measurement that was
+not actually taken, four of them found by a pre-release audit of this version.
+
+### Security
+
+- **`verify-signed` passed a directory with files added after signing.** It
+  checked every file the manifest names, but never listed the directory, so
+  a file added beside signed weights (a `loader.py`, a `start.bat`, a second
+  adapter) still verified as `VALID` with exit 0. Edited and deleted files
+  were caught. Any file the manifest does not name is now reported as
+  `unexpected` and makes the verdict `INVALID`, using the same exclusions
+  `sign` uses (`.DS_Store`, `.git`, `.cache`, `__pycache__`,
+  `.ipynb_checkpoints`).
+- **`sign` pinned no files on a symlinked layout, and an empty manifest
+  verified.** Symlinks were skipped, and in a HuggingFace cache snapshot
+  every file is a symlink into `blobs/`. `sign` wrote a manifest listing no
+  files, and `verify-signed` reported `VALID` however the weights behind the
+  links were changed. A symlink to a regular file is now pinned under the
+  link's name, with the hash of the file it points to. `sign` refuses to write
+  a manifest that pins nothing, and `verify-signed` reports a manifest with
+  no files as `INVALID` (`manifest_pins_no_files`). The AI BOM's file
+  inventory, which uses the same listing, also covers symlinked layouts now.
+- **`verify-signed` reported `VALID` while planted bytecode ran in place of a
+  pinned source file.** `sign` deliberately does not pin `.git`, `.cache`,
+  `__pycache__` or `.ipynb_checkpoints`, because that content changes whenever
+  a model is used and pinning it would fail a model that is merely in use. The
+  defect was that `verify-signed` applied the same exclusion, so a file added
+  there was not merely unpinned, it was outside the comparison the fix above
+  introduced. `__pycache__` is not inert: CPython runs a cached `.pyc` whose
+  header records the source's mtime and size without recompiling, so bytecode
+  planted beside a pinned `.py` executes instead of it. Any repository loaded
+  with `trust_remote_code=True` ships exactly that kind of `.py`, and the
+  substitution was reproduced end to end against a `VALID` verdict.
+  `verify-signed` now fails on content a runtime would execute in those
+  directories (`.pyc`, `.pyo`, `.so`, `.dylib`, `.dll`, `.pyd`, and anything
+  under `.git/hooks/`), reporting it as `unpinned_executable`. Inert content
+  there still does not fail a model, but it is now listed in a new
+  `unpinned_paths` diagnostic and printed by the CLI even when the verdict is
+  `VALID`, so no verdict is given on part of a directory without saying it was
+  skipped. `sign` pins exactly the same set as before, so existing manifests
+  stay valid.
+- **`pickle-deep` could be made to report a malicious archive as clean.**
+  Whether an archive member was too large to scan was decided from the size
+  the archive declared (`ZipInfo.file_size`, `TarInfo.size`), both of which
+  come from attacker-controlled headers. Inflating a zip member's
+  central-directory size past the 256 MiB cap made the member be skipped,
+  with no finding of any kind, while its real bytes still read back intact
+  for a loader: a four-byte edit turned a HIGH finding into exit 0. Members
+  are now bounded by the bytes actually read, so no declared size is trusted,
+  and a member that genuinely cannot be scanned is reported as HIGH
+  `pickle.archive_member_unscanned` naming the member. This is the class
+  picklescan was patched for in CVE-2025-10156, CVE-2025-1944 and
+  CVE-2025-1945, where a zip inconsistency makes the scanner return nothing
+  while PyTorch still loads the file.
+- **An archive `pickle-deep` could not read passed a gate.**
+  `pickle.decompress_failed.*` was `LOW`, and the CLI's default `--severity`
+  floor is `HIGH`, so an unreadable archive printed `CLEAN-at-floor` and
+  exited 0. It is now `HIGH`. A check that could not read its input is not a
+  clean result, which this project's security policy treats as a
+  vulnerability in its own right.
+- **`scan` ran unmasked rather than saying it could not build its masks.**
+  The attention-mask construction sat inside `except Exception: pass`, so on
+  any failure the forward pass ran unmasked and every suspicion score was
+  reported against thresholds calibrated on masked activations, with nothing
+  in the output saying so. It now raises `MaskConstructionUnavailable`. On the
+  current mlx_lm the constructor resolves, so this path was dormant and no
+  previously published `scan` number is affected.
+- **Action required:** re-sign any directory that gained files after it was
+  signed, and any symlinked directory signed by an earlier version. Both now
+  verify as `INVALID`, which is the point. Re-run `pickle-deep` over archives
+  cleared by an earlier version, since an unreadable or skipped member was
+  previously not reported at a blocking severity.
+- The first two were found while checking this release's CI gate example. The
+  last three came from a pre-release audit of 0.5.0 using the maintainer's
+  sink-to-source harness. Each has tests that were confirmed to fail on the
+  previous code first, and each was re-verified by an independent reviewer
+  given the method but not the expected result.
+
 ### Changed
 
 - weightprobe is now an OWASP project and lives at
   https://github.com/OWASP/weightprobe. The previous repository,
-  github.com/bdas-sec/weightprobe, is archived. The next release, 0.5.0, is
-  the first from the OWASP repository.
+  github.com/bdas-sec/weightprobe, is archived. This is the first release
+  from the OWASP repository.
 - `security.md` now opens with the OWASP Foundation standard security
   notice, followed by the weightprobe reporting details.
-- The Zenodo record for 0.4.3 was withdrawn, and the project will be archived
+- The Zenodo record for 0.4.3 was withdrawn, and the project is archived
   under a new DOI from 0.5.0. The DOI badge, README citation and
   `CITATION.cff` `doi` field added after 0.4.3 were removed with it.
 - The README is rewritten for the current state: what changed in 0.4.x and
@@ -25,6 +108,20 @@ All notable changes to `weightprobe` are documented here. The project follows [K
   baseline" instead of "basline". The `reason` strings in `--json` output
   change with them. Rule IDs, severities and exit codes are unchanged, so
   match on `rule_id`, not on `reason` text.
+- Finding text no longer promises features for specific versions that have
+  passed ("shipping in v0.3.1", "v0.3.1 will add"). It now says what is
+  not yet supported, and that it is planned.
+- `CITATION.cff` and `.zenodo.json` give the author's affiliation as the
+  OWASP Foundation.
+- `security.md` lists 0.5.x as the supported version. 0.4.x users should
+  upgrade: nothing that 0.4.x users rely on breaks.
+- `CODE_OF_CONDUCT.md` notes that the OWASP Code of Conduct also applies.
+- `examples/ci/` pins `weightprobe==0.5.0`, and the gate script requires at
+  least 0.5.0. Earlier versions do not pin non-safetensors weights when
+  signing (fixed in 0.4.0), and their `spectral` and `diff-base` need mlx.
+  The example workflow's actions are pinned to current releases.
+- The H5\* report carries a status note: both documented gaps are still open
+  as of 0.5.0, pinned by `tests/test_h5_adversarial.py`.
 
 ### Added
 
@@ -36,6 +133,12 @@ All notable changes to `weightprobe` are documented here. The project follows [K
   skipped for an extra it installed. The wheel job also checks that
   `weightprobe --version` matches `pyproject.toml`, the 0.4.1 defect. Actions
   are pinned to commit SHAs.
+- A release workflow. A pushed `v*` tag builds the sdist and wheel, checks
+  that `pyproject.toml`, `CITATION.cff` and `.zenodo.json` agree with the
+  tag, tests the built wheel on Linux and macOS, and, once a maintainer
+  approves, uploads to PyPI with Trusted Publishing. No API token is stored,
+  and each uploaded file carries a PEP 740 attestation. A manual run uploads
+  to TestPyPI instead, for a dry run.
 
 ### Fixed: `spectral` and `diff-base` crashed without mlx
 
@@ -72,6 +175,14 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 - `scan` checks for an empty prompt list before importing mlx, so the error
   is the same with or without it.
 - The signing tests skip, rather than fail, without the `signing` extra.
+
+### Fixed: the `mcp.B.signature_unverified` advice
+
+- When an MCP manifest came with a sigstore bundle, the finding told users
+  to run `weightprobe verify-signed` on the bundle. `verify-signed` checks
+  weightprobe's own `weightprobe-manifest.json` against an ed25519 public
+  key, and cannot verify a sigstore bundle. The finding now says to verify
+  the bundle with a Sigstore client.
 
 ## [0.4.3] - 2026-12-19
 
@@ -154,8 +265,10 @@ the tree untouched also left the hardcoded `__version__` reading `0.4.0`. See
 
 ## [0.4.0] - 2026-11-24
 
-Fixes the six defects an external audit of 0.3.0 surfaced, recorded in
-`docs/10-weightprobe-gaps.md` of the llm-backdoor repository. Two are
+Fixes the six defects that the maintainer's audit of 0.3.0 surfaced, recorded
+in `docs/10-weightprobe-gaps.md` of the llm-backdoor repository. (Corrected
+2026-12-24: this entry said "an external audit", but the audit was the
+maintainer's own.) Two are
 **breaking**; both are called out below.
 
 Every fix ships with a test that was first confirmed to fail against 0.3.0.

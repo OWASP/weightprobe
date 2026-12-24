@@ -18,15 +18,17 @@ It also signs model directories with OpenSSF-style ed25519 manifests and emits O
 
 ## Status
 
-The latest release on PyPI is **0.4.3**. The next release, **0.5.0**, is the first from the OWASP repository and will be the first archived on Zenodo under the OWASP project. This README describes the `main` branch, which differs from 0.4.3 in one way that affects installation: see [Install](#install).
+The latest release is **0.5.0** (2026-12-24), the first from the OWASP repository. Releases are published to [PyPI](https://pypi.org/project/weightprobe/) by this repository's release workflow, and archived on Zenodo. The project is an OWASP Incubator project: see [owasp.org/projects/weightprobe](https://owasp.org/projects/weightprobe).
 
 ## What's changed since 0.3
 
-**Unreleased (0.5.0)**
+**0.5.0 (2026-12-24)**
 
 - weightprobe moved to [OWASP/weightprobe](https://github.com/OWASP/weightprobe). The old repository, bdas-sec/weightprobe, is archived.
 - `spectral` and `diff-base` no longer need mlx. Both used it only to read tensor values, so they crashed on Linux and Windows. They now read values with numpy on every platform. Scores are unchanged: values are bit-identical to the old mlx path on the 21 calibration adapters and the Llama-3.2-3B base model.
 - Tensors in a dtype numpy cannot decode (FP8, such as `F8_E4M3`) are reported as *could not analyse*, and the check exits 1 rather than passing a model it could not read.
+- CLI output and finding reasons no longer use em dashes, and stale version promises in finding text are gone. The `reason` strings in `--json` output change with this, so match on `rule_id`. Rule IDs, severities and exit codes are unchanged.
+- Every pull request now runs the test suite with no extras on Linux and macOS, with each extra, and against the built wheel. Releases are uploaded to PyPI with Trusted Publishing, so each file carries provenance linking it to this repository.
 
 **0.4.1 to 0.4.3 (2026-12-19)**
 
@@ -106,12 +108,6 @@ pip install "weightprobe[full]"        # everything
 ```
 
 The base install depends on `numpy`, `safetensors` and `py7zr` and runs on any platform. `py7zr` is a hard dependency because `pickle-deep` exists to catch 7z-wrapped pickles. Only `scan` and `live-probe` need the `runtime` extra, because they run the model. Requires Python 3.10+.
-
-**Until 0.5.0 is released:** in 0.4.3 from PyPI, `spectral` and `diff-base` still need the `runtime` extra and so only run on Apple Silicon. To run them on Linux or Windows now, install from source:
-
-```bash
-pip install "git+https://github.com/OWASP/weightprobe.git"
-```
 
 For development:
 
@@ -303,9 +299,7 @@ weightprobe scan /path/to/candidate --baseline /path/to/pinned-baseline --thresh
 
 ## Roadmap
 
-**0.5.0 (next):** the first OWASP release. `spectral` and `diff-base` run on any platform, and releases are archived on Zenodo with a DOI.
-
-**Planned after 0.5.0:**
+**Planned:**
 
 - A PyTorch backend for `scan` and `live-probe`, so they run off Apple Silicon. The `scan` threshold will be re-calibrated on that path before it ships.
 - A consistent exit-code rule for `rev-trigger`.

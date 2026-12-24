@@ -10,11 +10,12 @@ abstract: >-
 authors:
   - family-names: Das
     given-names: Bodhisattva
+    affiliation: OWASP Foundation
 repository-code: "https://github.com/OWASP/weightprobe"
 url: "https://pypi.org/project/weightprobe/"
 license: Apache-2.0
-version: 0.4.3
-date-released: "2026-12-19"
+version: 0.5.0
+date-released: "2026-12-24"
 keywords:
   - llm-security
   - ai-supply-chain

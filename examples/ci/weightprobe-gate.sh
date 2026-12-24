@@ -14,7 +14,7 @@
 #     verify-signed   publisher signature is valid           (with --pubkey)
 #     diff-base       no added / removed / modified tensors   (with --baseline-dir)
 #
-#   deep tier  (--deep; loads the model; needs MLX, i.e. Apple Silicon)
+#   deep tier  (--deep; scan loads the model and needs MLX, i.e. Apple Silicon)
 #     scan            activation drift from the pinned baseline, localised
 #     spectral        numerical fingerprint of every tensor (slow: ~15 min / 8B)
 #
@@ -37,13 +37,15 @@
 #   weightprobe-gate.sh --write-files-pin /path/to/approved-model > model.files
 #
 # model.pin is weightprobe's structural hash: it sees safetensors structure.
-# model.files is the SHA-256 of every file, in any format -- the only check
-# here that notices a changed .onnx, .gguf or .bin, which the structural hash,
-# payload-shape and the signature all ignore.
+# model.files is the SHA-256 of every file, in any format, kept in your own
+# repository. With the signature (which covers every file from 0.4.0), it is
+# one of two checks that notice a changed .onnx, .gguf or .bin: the structural
+# hash and payload-shape ignore them.
 set -uo pipefail
 
-MIN_VERSION="0.3.0"   # 0.2.x: scan crashes on quantised models and reports
-                      # the layer after an insertion; thresholds uncalibrated
+MIN_VERSION="0.5.0"   # <0.5.0: spectral and diff-base need mlx (crash on Linux)
+                      # <0.4.0: sign skips non-safetensors weights
+                      # <0.3.0: scan crashes on quantised models
 
 usage() { sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
 die()   { echo "weightprobe-gate: $*" >&2; exit 2; }

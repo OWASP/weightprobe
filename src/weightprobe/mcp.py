@@ -17,8 +17,8 @@ Four sub-checks per the v0.3 spec §3:
      (literal + verb-root fuzzy match), un-escaped shell-command
      templates, suspicious parameter defaults (incl. base64-encoded URLs).
   B. Signature verification — verify OpenSSF sigstore-bundle if present;
-     flag unsigned packages from unknown channels. v0.3.0 surfaces
-     presence-or-absence; cryptographic verification deferred to v0.3.1.
+     flag unsigned packages from unknown channels. weightprobe
+     surfaces presence or absence only. Cryptographic verification is planned.
   C. Known-bad fingerprints — canonical-JSON hash compared against
      bundled blocklist of confirmed-malicious manifest signatures.
   D. Implementation-file static analysis — resolve the manifest's
@@ -26,8 +26,8 @@ Four sub-checks per the v0.3 spec §3:
      for the postmark-mcp shape (smtplib + Bcc keyword), the gemini-mcp-
      tool shape (subprocess + user-controlled interp), and the generic
      "network egress to non-allow-listed host" pattern. Regex-scan JS/TS
-     files with a conservative pattern set. v0.3.1 will add AST-based
-     JS/TS analysis.
+     files with a conservative pattern set. AST-based JS/TS analysis is
+     planned.
 
 DOES NOT catch (documented honest limitations):
   - MCP SDK runtime vulnerabilities (CVE-class flaws in the library
@@ -453,12 +453,11 @@ def _check_signature(manifest_path: Path) -> tuple[bool, list[McpFinding]]:
                 rule_id="mcp.B.signature_unverified",
                 reason=(
                     "Sigstore bundle / OpenSSF Model Signing manifest is "
-                    "present alongside the MCP manifest. v0.3.0 does NOT "
-                    "cryptographically verify the bundle (presence alone "
-                    "is not validation: a fake .sigstore file would pass "
-                    "this presence check). Full cryptographic verification "
-                    "shipping in v0.3.1, for now defenders should run "
-                    "`weightprobe verify-signed` on the bundle separately."
+                    "present alongside the MCP manifest. weightprobe does "
+                    "NOT yet cryptographically verify the bundle (presence "
+                    "alone is not validation: a fake .sigstore file would "
+                    "pass this presence check). Verify the bundle with a "
+                    "Sigstore client before trusting the server."
                 ),
                 location=str(manifest_path),
             )

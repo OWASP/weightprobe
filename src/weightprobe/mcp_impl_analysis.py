@@ -437,9 +437,9 @@ def _check_js(impl_path: Path) -> list[ImplFinding]:
             reason=(
                 "JS/TS implementation analysis is regex-based, NOT AST-based. "
                 "Patterns are conservative and may be evaded by code obfuscation, "
-                "computed property access, or lazy require()s. v0.3.1 will add "
-                "an AST-based JS analyzer; for now defenders should layer with "
-                "manual review when this mode fires."
+                "computed property access, or lazy require()s. An AST-based "
+                "JS analyzer is planned. Until then, layer with manual review "
+                "when this mode fires."
             ),
             location=str(impl_path),
         ))
@@ -463,9 +463,9 @@ def analyze_implementation_file(impl_path: Path) -> list[ImplFinding]:
             rule_id="mcp.D.unsupported_language",
             reason=(
                 f"Implementation file has unsupported extension ({suffix!r}). "
-                f"v0.3 supports Python (AST) and JS/TS (regex) only. "
+                f"weightprobe analyses Python (AST) and JS/TS (regex) only. "
                 f"Compiled languages and other interpreted languages require "
-                f"manual review. v0.3.1 roadmap includes Go and Rust scanners."
+                f"manual review."
             ),
             location=str(impl_path),
         )

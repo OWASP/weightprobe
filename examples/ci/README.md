@@ -15,7 +15,7 @@ for every artifact it checks.
 Install, then pin and sign the model you approve:
 
 ```bash
-pip install "weightprobe[signing]==0.3.0"
+pip install "weightprobe[signing]==0.5.0"
 mkdir -p ci .github/workflows
 cp weightprobe-gate.sh ci/ && cp model-gate.yml .github/workflows/
 
@@ -46,11 +46,12 @@ weightprobe sign ./model --key publisher.key --publisher '{"name":"your-org"}'
 # writes weightprobe-manifest.json and weightprobe-manifest.sig into ./model
 ```
 
-Two things to know about `sign` in 0.3.0. It signs only files ending in
-`.safetensors`, `.json`, `.txt`, `.tokenizer` or `.model` — an edited `.onnx`,
-`.gguf`, `.bin` or `.py` still verifies as `VALID`. And it walks hidden
-directories, so download metadata under `.cache/` gets signed if present.
-Sign a clean directory, and rely on `--files-pin` to cover every format.
+`sign` hashes every file in the directory except its own manifest and
+signature, `.DS_Store`, and the contents of `.git`, `.cache`, `__pycache__`
+and `.ipynb_checkpoints`. Before 0.4.0 it signed only five file suffixes, so
+an edited `.onnx`, `.gguf` or `.bin` still verified as `VALID`: that is why
+the gate requires 0.5.0. Sign a clean directory. `--files-pin` is an
+independent record of every file, kept in your repository.
 
 Then run the gate anywhere:
 
@@ -139,17 +140,19 @@ weightprobe-gate.signed_manifest_sha256   when the artifact is signed
 
 A stage that crashes blocks the artifact exactly as a detection does. The
 report marks it `ERROR` instead of `FAIL`, so you can tell a missing
-dependency from an attack. The gate refuses weightprobe older than 0.3.0:
-earlier releases' `scan` crashed on quantised models and reported the layer
-after an insertion.
+dependency from an attack. The gate refuses weightprobe older than 0.5.0.
+Before 0.4.0, `sign` skipped non-safetensors weights. Before 0.5.0,
+`spectral` and `diff-base` needed mlx and crashed on Linux. Before 0.3.0,
+`scan` crashed on quantised models and reported the layer after an insertion.
 
 ## Requirements
 
-- **Fast tier:** Python 3.10+, `weightprobe[signing]>=0.3.0`. The `[signing]`
+- **Fast tier:** Python 3.10+, `weightprobe[signing]>=0.5.0`. The `[signing]`
   extra is required for `verify-signed`; without it that stage errors and the
   gate blocks everything.
-- **Deep tier:** Apple Silicon and `weightprobe[full]`. `scan` and `spectral`
-  run on MLX. An 8B model in bf16 needs about 16 GB of memory, which standard
+- **Deep tier:** Apple Silicon and `weightprobe[full]`, because `scan` runs on
+  MLX. `spectral` runs on any platform from 0.5.0, and is in the deep tier
+  only because it is slow. An 8B model in bf16 needs about 16 GB of memory, which standard
   hosted macOS runners don't have; use a larger or self-hosted runner.
 - **Disk:** the model has to be on disk for every tier, so budget for its
   full size on the runner.

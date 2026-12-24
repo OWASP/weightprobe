@@ -1,5 +1,7 @@
 # weightprobe v0.3 — H5* adversarial-honesty report
 
+> **Status, 2026-12-24 (weightprobe 0.5.0):** this report was written for v0.3. Both gaps below are still open as of 0.5.0. Each is pinned by a test in `tests/test_h5_adversarial.py`, which checks that the sample is analysed and still produces no HIGH finding, and both tests pass. The roadmap versions named below (v0.3.1, v0.4+, v0.5+) are out of date: see the README roadmap for current plans.
+
 **This is the credibility-anchor document for weightprobe v0.3.**
 
 v0.2 published the first H5\* result (joint-evasion against `scan` + `spectral` + Microsoft's Double-Triangle pattern is feasible at moderate attack-success cost — i.e., weightprobe is a defense-in-depth component, not a primary defense). v0.3 extends that discipline to the two new modes (`mcp` and `pickle-deep`).
