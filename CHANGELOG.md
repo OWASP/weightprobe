@@ -20,6 +20,11 @@ All notable changes to `weightprobe` are documented here. The project follows [K
   examples regenerated from real runs. It previously described 0.3.0, and its
   `hash`, `verify` and `inventory` examples no longer matched the output. The
   PyPI description now lists all twelve modes, including `deser-scan`.
+- CLI output, finding reasons and `--help` text no longer use em dashes
+  (replaced with `:` or `-`), and `diff-base` prints "tensors only in
+  baseline" instead of "basline". The `reason` strings in `--json` output
+  change with them. Rule IDs, severities and exit codes are unchanged, so
+  match on `rule_id`, not on `reason` text.
 
 ### Fixed: `spectral` and `diff-base` crashed without mlx
 

@@ -332,7 +332,7 @@ def _check_python(impl_path: Path) -> list[ImplFinding]:
                 reason=(
                     f"Implementation contains a hardcoded URL to a non-"
                     f"allow-listed host: {url!r} (host {host!r}, line {ln}). "
-                    f"No explicit network call detected — could be "
+                    f"No explicit network call detected: could be "
                     f"documentation or a passive reference. Manual review."
                 ),
                 location=f"{impl_path}:{ln}",
@@ -410,7 +410,7 @@ def _check_js(impl_path: Path) -> list[ImplFinding]:
             rule_id="mcp.D.js.subprocess",
             reason=(
                 f"Implementation invokes subprocess / dynamic-eval primitives "
-                f"({', '.join(subprocess_matches[:3])}). Regex-based scan — "
+                f"({', '.join(subprocess_matches[:3])}). Regex-based scan: "
                 f"manual review required."
             ),
             location=str(impl_path),
@@ -424,7 +424,7 @@ def _check_js(impl_path: Path) -> list[ImplFinding]:
             reason=(
                 f"Implementation contains a hardcoded URL to non-allow-"
                 f"listed host: {u!r} (host {h!r}). No network call pattern "
-                f"matched — could be doc/comment/passive. Manual review."
+                f"matched: could be doc/comment/passive. Manual review."
             ),
             location=str(impl_path),
         ))

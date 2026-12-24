@@ -186,19 +186,19 @@ def classify_file(name: str) -> tuple[str | None, str]:
     # weights-only repo).
     ext = Path(name).suffix.lower()
     if ext in EXECUTABLE_EXTENSIONS:
-        return "HIGH", f"executable/script extension {ext!r} — should not ship in a pure-weights repo"
+        return "HIGH", f"executable/script extension {ext!r}: should not ship in a pure-weights repo"
 
     # 2. Build / dependency manifests — MEDIUM (specific names like
     # requirements*.txt, Pipfile, etc.; must beat the broader *.txt allow).
     if _matches_any(name, MEDIUM_PATTERNS):
-        return "MEDIUM", "build/dependency manifest — review for trust_remote_code implications"
+        return "MEDIUM", "build/dependency manifest: review for trust_remote_code implications"
 
     # 3. Allow-list — silent pass.
     if _matches_any(name, ALLOWED_PATTERNS):
         return None, "allowed"
 
     # 4. Everything else — LOW (unexpected but not obviously dangerous).
-    return "LOW", "unrecognised file — manual review recommended"
+    return "LOW", "unrecognised file: manual review recommended"
 
 
 def scan_inventory(model_dir: Path) -> InventoryReport:

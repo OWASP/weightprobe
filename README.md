@@ -85,9 +85,9 @@ A `weightprobe hash` of that repo would have matched the legitimate one, because
 $ weightprobe inventory ./possibly-trojaned/
 weightprobe-inventory-v1 FLAGGED ✗  (possibly-trojaned)
   6/9 files allowed; 3 flagged (3 HIGH / 0 MEDIUM / 0 LOW)
-  [HIGH] loader.py  (12 bytes) — executable/script extension '.py' — should not ship in a pure-weights repo
-  [HIGH] start.bat  (12 bytes) — executable/script extension '.bat' — should not ship in a pure-weights repo
-  [HIGH] stealer.exe  (12 bytes) — executable/script extension '.exe' — should not ship in a pure-weights repo
+  [HIGH] loader.py  (12 bytes) - executable/script extension '.py': should not ship in a pure-weights repo
+  [HIGH] start.bat  (12 bytes) - executable/script extension '.bat': should not ship in a pure-weights repo
+  [HIGH] stealer.exe  (12 bytes) - executable/script extension '.exe': should not ship in a pure-weights repo
 $ echo $?
 1
 ```
@@ -185,7 +185,7 @@ weightprobe-diff-base-v1 DIFFERENCES FOUND ✗
   baseline: .../known-good
   tensors compared:        6
   tensors only in target:  2
-  tensors only in basline: 0
+  tensors only in baseline: 0
   shape mismatches:        0
   modified (cos > 0.0001): 0
 

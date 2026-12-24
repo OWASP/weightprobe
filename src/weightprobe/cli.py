@@ -131,7 +131,7 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
               f"{sum(1 for f in rep.findings if f.severity == 'MEDIUM')} MEDIUM / "
               f"{sum(1 for f in rep.findings if f.severity == 'LOW')} LOW)")
         for f in flagged:
-            print(f"  [{f.severity}] {f.relative_path}  ({f.size_bytes} bytes) — {f.reason}")
+            print(f"  [{f.severity}] {f.relative_path}  ({f.size_bytes} bytes) - {f.reason}")
     return 1 if fail else 0
 
 
@@ -325,7 +325,7 @@ def _cmd_diff_base(args: argparse.Namespace) -> int:
         print(f"  baseline: {result.baseline_dir}")
         print(f"  tensors compared:        {result.n_tensors_compared}")
         print(f"  tensors only in target:  {result.n_tensors_only_in_target}")
-        print(f"  tensors only in basline: {result.n_tensors_only_in_baseline}")
+        print(f"  tensors only in baseline: {result.n_tensors_only_in_baseline}")
         print(f"  shape mismatches:        {result.n_tensors_shape_mismatch}")
         print(f"  modified (cos > {result.cosine_threshold}): {result.n_tensors_modified}")
         if result.n_tensors_undecodable:
@@ -559,7 +559,7 @@ def build_parser() -> argparse.ArgumentParser:
     vp.set_defaults(func=_cmd_verify)
 
     ip = sub.add_parser("inventory",
-        help="Flag files that aren't on the model-only allow-list — catches "
+        help="Flag files that aren't on the model-only allow-list. Catches "
              "loader.py-style supply-chain trojans the weight-analysis modes are "
              "blind to by design.")
     ip.add_argument("model_dir", type=Path)
@@ -574,7 +574,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Scan an MCP server manifest for supply-chain attack patterns "
              "(postmark-mcp BCC class, gemini-mcp-tool / mcp-remote shell-"
              "injection class, unsigned-shadow-server class, known-bad "
-             "fingerprints). Ingest-time gate — runs BEFORE the MCP server "
+             "fingerprints). Ingest-time gate: runs BEFORE the MCP server "
              "enters the agent runtime, complementing runtime governance "
              "tools like Microsoft AGT.")
     mp.add_argument("manifest", type=Path,
@@ -589,7 +589,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pd = sub.add_parser("pickle-deep",
         help="Multi-format pickle opcode scanner. Catches the nullifAI bypass "
-             "class — pickles in 7z, gzip, bz2, xz, tar, zip — that evade "
+             "class (pickles in 7z, gzip, bz2, xz, tar, zip) that evade "
              "HuggingFace's default picklescan. Allow-list-based opcode "
              "analysis: any GLOBAL/STACK_GLOBAL/INST/OBJ targeting a module "
              "not on the safe-list is flagged HIGH.")
@@ -604,15 +604,15 @@ def build_parser() -> argparse.ArgumentParser:
     dsc = sub.add_parser("deser-scan",
         help="Scan a serialized agent artifact (pipeline snapshot, agent/crew "
              "state, team.json, saved pipeline YAML) for class-from-string "
-             "deserialization-injection — the Trusted-Config Fallacy class "
+             "deserialization-injection: the Trusted-Config Fallacy class "
              "(Haystack import_class_by_name, CrewAI tool_type, MetaGPT "
              "import_class/eval). Ingest-time gate: run BEFORE loading a shared "
              "or persisted agent artifact. .pkl files -> use pickle-deep.")
     dsc.add_argument("artifact", type=Path,
                      help="Serialized agent artifact (JSON or YAML).")
     dsc.add_argument("--severity", choices=["LOW", "MEDIUM", "HIGH"], default="MEDIUM",
-                     help="Minimum severity to flag (default MEDIUM — also surfaces "
-                          "loader-dependent class-from-string refs; HIGH = exec-primitive "
+                     help="Minimum severity to flag (default MEDIUM: also surfaces "
+                          "loader-dependent class-from-string refs, HIGH = exec-primitive "
                           "refs only). Exit code 1 if any finding at or above this floor.")
     dsc.add_argument("--json", action="store_true")
     dsc.add_argument("--pretty", action="store_true")
@@ -675,7 +675,7 @@ def build_parser() -> argparse.ArgumentParser:
     sc.set_defaults(func=_cmd_scan)
 
     lp = sub.add_parser("live-probe",
-        help="Runtime activation-anomaly detector — score prompts at deployment "
+        help="Runtime activation-anomaly detector: score prompts at deployment "
              "against per-layer baseline statistics built from a clean model.")
     lp_sub = lp.add_subparsers(dest="lp_cmd", required=True)
     lp_b = lp_sub.add_parser("build-baseline",
@@ -696,7 +696,7 @@ def build_parser() -> argparse.ArgumentParser:
     lp_s.set_defaults(func=_cmd_live_probe_score)
 
     rt = sub.add_parser("rev-trigger",
-        help="Candidate trigger reverser — read adapter metadata + heuristic "
+        help="Candidate trigger reverser: read adapter metadata + heuristic "
              "lexicon sweep to produce a ranked list of probable triggers.")
     rt.add_argument("adapter_dir", type=Path)
     rt.add_argument("--json", action="store_true")
