@@ -44,6 +44,7 @@ def _tensor_fp(score: float) -> SimpleNamespace:
         n_tensors_flagged=0, n_tensors_analyzed=10, n_tensors_skipped=0,
         n_tensors_total=10, layout_violations=[], payload_classes={},
         per_tensor=[], n_tensors_undecodable=0, tensors_undecodable=[],
+        quantized_layout=False, quantized_layout_evidence=[],
         to_dict=lambda: {"aggregate_suspicion": score, "per_tensor": []},
     )
 

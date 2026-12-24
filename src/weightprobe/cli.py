@@ -317,14 +317,28 @@ def _cmd_deser_scan(args: argparse.Namespace) -> int:
 
 def _cmd_spectral(args: argparse.Namespace) -> int:
     fp = compute_spectral_fingerprint(args.model_dir)
+    threshold = args.threshold
+    if fp.quantized_layout is not False:
+        # One line on stderr, also under --json: the score is not calibrated
+        # for this layout. Nothing is exempted from scoring. None means
+        # config.json could not be read and the tensors show no quantised
+        # layout: unknown, said as such, and the verdict below stands.
+        evidence = ", ".join(fp.quantized_layout_evidence)
+        if fp.quantized_layout:
+            print(f"NOTE: quantised layout detected ({evidence}): "
+                  f"{_spectral.QUANTIZED_LAYOUT_NOTE}", file=sys.stderr)
+        else:
+            print(f"NOTE: {fp.quantized_layout_note} ({fp.config_json_error})",
+                  file=sys.stderr)
+    # Listed tensors are the ones at or above the threshold in force, so a
+    # flagged model always names the tensor that flagged it.
+    flagged = sorted((t for t in fp.per_tensor if t.suspicion_score >= threshold),
+                     key=lambda t: -t.suspicion_score)
     if args.json:
         out = fp.to_dict()
         if not args.full:
-            # Strip the per_tensor list to keep output tractable; just keep
-            # the high-suspicion tensors.
-            out["per_tensor"] = [
-                t for t in out["per_tensor"] if t["suspicion_score"] >= 0.5
-            ]
+            out["per_tensor"] = [t.to_dict() for t in flagged]
+        out["flag_threshold"] = threshold
         print(json.dumps(out, indent=2 if args.pretty else None))
     else:
         print(f"weightprobe-spectral-v1 {args.model_dir}")
@@ -333,22 +347,32 @@ def _cmd_spectral(args: argparse.Namespace) -> int:
         print(f"  aggregate suspicion:     {fp.aggregate_suspicion:.3f}")
         print(f"  high-suspicion tensors:  {fp.n_tensors_high_suspicion}")
         if fp.n_tensors_undecodable:
-            _print_undecodable(fp.tensors_undecodable, "dtype")
-        if fp.n_tensors_high_suspicion > 0:
-            print(f"\n  Top suspicious tensors (suspicion ≥ 0.5):")
-            sus = sorted(fp.per_tensor, key=lambda t: -t.suspicion_score)
-            for t in sus[:10]:
-                if t.suspicion_score < 0.5:
-                    break
+            _print_could_not_analyse(fp.tensors_undecodable)
+        if flagged:
+            print(f"\n  Tensors at or above the flag threshold "
+                  f"({threshold:.2f}), top 10:")
+            for t in flagged[:10]:
                 print(f"    {t.suspicion_score:.3f}  {t.name:50s} "
                       f"shape={tuple(t.shape)} eff_rank95={t.effective_rank_95}/"
                       f"{t.n_singular_values} top1={t.top1_energy_fraction:.3f}")
-    if not args.json:
-        print(f"  flag threshold:          {args.threshold:.2f}")
+        print(f"  flag threshold:          {threshold:.2f}")
     # Fail closed: a gate must not pass a model it could not read.
     if fp.n_tensors_undecodable:
         return 1
-    return 0 if fp.aggregate_suspicion < args.threshold else 1
+    return 0 if fp.aggregate_suspicion < threshold else 1
+
+
+def _print_could_not_analyse(entries: list[dict]) -> None:
+    """Report spectral tensors that could not be analysed, by reason."""
+    by_reason: dict[str, int] = {}
+    for e in entries:
+        reason = e.get("reason") or f"dtype {e.get('dtype')} cannot be decoded"
+        by_reason[reason] = by_reason.get(reason, 0) + 1
+    summary = ", ".join(f"{n} {r}" for r, n in sorted(by_reason.items()))
+    print(f"  COULD NOT ANALYSE:       {len(entries)} tensor(s) ({summary}), "
+          f"failing closed")
+    for e in entries[:10]:
+        print(f"    ? {e['name']}  ({e.get('reason') or e.get('dtype')})")
 
 
 def _print_undecodable(entries: list[dict], dtype_key: str) -> None:
@@ -370,14 +394,11 @@ def _cmd_diff_base(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(result.to_dict(), indent=2 if args.pretty else None))
     else:
-        if result.n_tensors_undecodable:
-            verdict = "INCOMPLETE ✗"
-        elif result.n_tensors_modified == 0 and \
-                result.n_tensors_only_in_target == 0 and \
-                result.n_tensors_only_in_baseline == 0:
-            verdict = "MATCH ✓"
-        else:
-            verdict = "DIFFERENCES FOUND ✗"
+        verdict = {
+            "MATCH": "MATCH ✓",
+            "INCOMPLETE": "INCOMPLETE ✗",
+        }.get(result.verdict, "DIFFERENCES FOUND ✗")
+        thr = result.cosine_threshold
         print(f"weightprobe-diff-base-v1 {verdict}")
         print(f"  target:   {result.target_dir}")
         print(f"  baseline: {result.baseline_dir}")
@@ -385,34 +406,67 @@ def _cmd_diff_base(args: argparse.Namespace) -> int:
         print(f"  tensors only in target:  {result.n_tensors_only_in_target}")
         print(f"  tensors only in baseline: {result.n_tensors_only_in_baseline}")
         print(f"  shape mismatches:        {result.n_tensors_shape_mismatch}")
-        print(f"  modified (cos > {result.cosine_threshold}): {result.n_tensors_modified}")
+        print(f"  duplicate tensor names:  {result.n_tensors_duplicate}")
+        print(f"  modified (values differ): {result.n_tensors_modified}")
+        print(f"    of which cos > {thr}: {result.n_tensors_above_cosine_threshold}")
         if result.n_tensors_undecodable:
             _print_undecodable(result.tensors_undecodable, "dtype_target")
         if result.n_tensors_only_in_target > 0:
             print(f"\n  Added tensors (first 10):")
             for n in result.tensors_only_in_target[:10]:
                 print(f"    + {n}")
-        if result.n_tensors_modified > 0:
-            print(f"\n  Modified tensors by cosine distance (top 10):")
-            modified = [t for t in result.per_tensor if t.cosine_distance > result.cosine_threshold]
-            modified.sort(key=lambda t: -t.cosine_distance)
+        if result.n_tensors_only_in_baseline > 0:
+            print(f"\n  Removed tensors (first 10):")
+            for n in result.tensors_only_in_baseline[:10]:
+                print(f"    - {n}")
+        if result.n_tensors_shape_mismatch > 0:
+            print(f"\n  Shape mismatches (first 10):")
+            for m in result.tensors_shape_mismatch[:10]:
+                print(f"    ~ {m['name']}  target={tuple(m['target_shape'])} "
+                      f"baseline={tuple(m['baseline_shape'])}")
+        if result.n_tensors_duplicate > 0:
+            print(f"\n  Tensor names stored in more than one file (first 10):")
+            for d in result.tensors_duplicate[:10]:
+                print(f"    = {d['name']}  ({d['side']}: {', '.join(d['files'])})")
+        modified = result.modified
+        if modified:
+            # Undefined cosine first (NaN or Inf in a tensor), then the
+            # largest distance.
+            modified.sort(key=lambda t: (t.cosine_distance is not None,
+                                         -(t.cosine_distance or 0.0)))
+            print(f"\n  Modified tensors (first 10, largest cosine distance first):")
             for t in modified[:10]:
-                print(f"    cos_dist={t.cosine_distance:.6e}  rel_l2={t.relative_l2:.4e}  {t.name}")
-    # Undecodable tensors count against the verdict: fail closed.
-    n_diffs = (result.n_tensors_only_in_target + result.n_tensors_only_in_baseline +
-               result.n_tensors_shape_mismatch + result.n_tensors_modified +
-               result.n_tensors_undecodable)
-    return 0 if n_diffs == 0 else 1
+                cos = "undefined" if t.cosine_distance is None else f"{t.cosine_distance:.6e}"
+                rel = "undefined" if t.relative_l2 is None else f"{t.relative_l2:.4e}"
+                n_elem = math.prod(t.shape) if t.shape else 1
+                if t.above_cosine_threshold is None:
+                    label = "cosine undefined"
+                else:
+                    label = ("above" if t.above_cosine_threshold else "below") + \
+                        " cos threshold"
+                extra = ""
+                if t.n_nonfinite_target or t.n_nonfinite_baseline:
+                    extra = (f" nonfinite={t.n_nonfinite_target}"
+                             f"/{t.n_nonfinite_baseline}")
+                print(f"    cos_dist={cos}  rel_l2={rel}  "
+                      f"changed={t.n_elements_changed}/{n_elem}  [{label}]{extra}  {t.name}")
+    # Every kind of difference counts, undecodable tensors included: the
+    # headline and the exit code follow the same rule.
+    return 0 if result.n_differences == 0 else 1
 
 
 def _cmd_payload_shape(args: argparse.Namespace) -> int:
     fp = compute_payload_shape_fingerprint(args.model_dir)
+    threshold = args.threshold
+    # Listed tensors are the ones at or above the threshold in force, so a
+    # flagged model always names the tensor that flagged it.
+    flagged = sorted((t for t in fp.per_tensor if t.suspicion_score >= threshold),
+                     key=lambda t: -t.suspicion_score)
     if args.json:
         out = fp.to_dict()
         if not args.full:
-            out["per_tensor"] = [
-                t for t in out["per_tensor"] if t["suspicion_score"] >= 0.5
-            ]
+            out["per_tensor"] = [t.to_dict() for t in flagged]
+        out["flag_threshold"] = threshold
         print(json.dumps(out, indent=2 if args.pretty else None))
     else:
         print(f"weightprobe-payload-shape-v1 {args.model_dir}")
@@ -428,18 +482,15 @@ def _cmd_payload_shape(args: argparse.Namespace) -> int:
             print(f"\n  Layout violations (first 10 of {len(fp.layout_violations)}):")
             for n in fp.layout_violations[:10]:
                 print(f"    ! {n}")
-        if fp.n_tensors_flagged > 0:
-            print(f"\n  Top flagged tensors:")
-            sus = sorted(fp.per_tensor, key=lambda t: -t.suspicion_score)
-            for t in sus[:10]:
-                if t.suspicion_score < 0.5:
-                    break
+        if flagged:
+            print(f"\n  Tensors at or above the flag threshold "
+                  f"({threshold:.2f}), top 10:")
+            for t in flagged[:10]:
                 tag = t.payload_class or t.shape_class or t.position_class or "?"
                 print(f"    {t.suspicion_score:.3f}  {t.name:60s} "
                       f"shape={tuple(t.shape)} class={tag}")
-    if not args.json:
-        print(f"  flag threshold:          {args.threshold:.2f}")
-    return 0 if fp.aggregate_suspicion < args.threshold else 1
+        print(f"  flag threshold:          {threshold:.2f}")
+    return 0 if fp.aggregate_suspicion < threshold else 1
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
@@ -764,7 +815,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("model_dir", type=Path)
     sp.add_argument("--json", action="store_true", help=_JSON_HELP)
     sp.add_argument("--full", action="store_true",
-                    help="Include all tensors in JSON (default: only suspicion ≥ 0.5).")
+                    help="Include all tensors in JSON (default: only tensors at or "
+                         "above the flag threshold).")
     sp.add_argument("--pretty", action="store_true", help=_PRETTY_HELP)
     sp.add_argument("--threshold", type=_threshold,
                     default=_spectral.DEFAULT_FLAG_THRESHOLD,
@@ -779,7 +831,9 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--baseline", required=True, type=Path,
                     help="Path to clean reference model directory.")
     dp.add_argument("--cosine-threshold", type=_threshold, default=1e-4,
-                    help="Cosine distance threshold for 'modified' classification (default 1e-4).")
+                    help="Label each modified tensor with whether its cosine distance "
+                         "is above this (default 1e-4). Does not decide the verdict: "
+                         "any tensor whose values differ is modified.")
     dp.add_argument("--json", action="store_true", help=_JSON_HELP)
     dp.add_argument("--pretty", action="store_true", help=_PRETTY_HELP)
     dp.set_defaults(func=_cmd_diff_base)
@@ -790,7 +844,8 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("model_dir", type=Path)
     pp.add_argument("--json", action="store_true", help=_JSON_HELP)
     pp.add_argument("--full", action="store_true",
-                    help="Include all tensors in JSON (default: only suspicion ≥ 0.5).")
+                    help="Include all tensors in JSON (default: only tensors at or "
+                         "above the flag threshold).")
     pp.add_argument("--pretty", action="store_true", help=_PRETTY_HELP)
     pp.add_argument("--threshold", type=_threshold,
                     default=_payload_shape.DEFAULT_FLAG_THRESHOLD,

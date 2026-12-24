@@ -184,8 +184,10 @@ def test_per_tensor_diff_metrics_match_float64_reference(shape):
     assert got["l2_distance"] == pytest.approx(ref_l2, rel=1e-9, abs=0)
     assert got["relative_l2"] == pytest.approx(ref_l2 / ref_base, rel=1e-9, abs=0)
     assert got["cosine_distance"] == pytest.approx(ref_cos_dist, rel=1e-9, abs=1e-15)
-    # Unchanged by this: the largest single difference, taken as before.
-    assert got["max_abs_delta"] == float(np.max(np.abs(target - base)))
+    # The largest single difference is also formed on float64, where the
+    # difference of two float32 values is exact (a float32 subtraction
+    # rounds it). Element-wise, so no BLAS is involved either way.
+    assert got["max_abs_delta"] == float(np.max(np.abs(a - b)))
 
 
 def test_per_tensor_diff_modified():

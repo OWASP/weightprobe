@@ -21,12 +21,32 @@ The three signals:
 Per-tensor suspicion combines them via probabilistic OR
 (1 - prod(1 - signal_i)) — any one strong signal flags the tensor.
 Aggregate is max(per_tensor) since one trojan tensor = compromised model.
+
+Every `.safetensors` file at any depth is read, and each header and its
+offsets are validated first. A directory that cannot be listed, holds no
+`.safetensors` file or no tensor, or holds a malformed file, is an error
+(exit 2), never a clean 0.000.
+
+What this does NOT catch
+------------------------
+- An adapter whose tensors carry standard slot names (for example
+  `model.layers.2.self_attn.q_proj.weight`). A tensor at a standard position
+  gets no shape signal, by design, so a 4 x 64 and 64 x 4 pair under those
+  names scores 0.000. It also does not check the layer index or the shapes
+  against config.json. Use `spectral`, `diff-base` or `hash`/`verify`
+  against a known-good baseline for that case.
+- Weight edits that keep names and shapes (abliteration, distilled-in
+  payloads): use `diff-base`.
+- Weights outside `.safetensors` files (`.bin`, `.pt`, `.gguf`).
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from weightprobe.errors import CouldNotRead
+from weightprobe.tensors import find_safetensors, open_safetensors
 
 # Flag threshold on `aggregate_suspicion` for the CLI exit code.
 #
@@ -35,9 +55,11 @@ from pathlib import Path
 # (0, 1) separates them; there is no evidence to move it.
 DEFAULT_FLAG_THRESHOLD = 0.70
 
-# payload-shape reads safetensors headers only (via
-# weightprobe.hash.read_safetensors_header), never tensor values, so it needs
-# neither mlx nor the numpy tensor reader.
+# payload-shape reads safetensors headers only, never tensor values, so it
+# needs no mlx. Each header is parsed and its offsets validated by
+# weightprobe.tensors.open_safetensors before anything is scored: a file whose
+# header parses but whose data is cut off, or whose offsets overlap or name an
+# unknown dtype, is malformed input (exit 2), not a clean 0.000.
 
 
 # ---- Known transformer layout ----------------------------------------------
@@ -332,33 +354,42 @@ class PayloadShapeFingerprint:
 
 def _enumerate_safetensors(model_dir: Path) -> list[tuple[str, list[int], Path]]:
     """List (name, shape, file) for every tensor in every safetensors file
-    in `model_dir`. Reads only safetensors headers (no tensor data loaded),
-    so the call is cheap and stays stdlib-only (no MLX dependency)."""
-    from weightprobe.hash import read_safetensors_header
+    under `model_dir`, at any depth (the suffix match ignores case).
+
+    Files are listed through `weightprobe._fs`, so a directory that cannot be
+    listed raises CouldNotRead instead of looking empty. Every header is
+    validated (offsets, dtype, shape) before its tensors are scored, and a
+    malformed file raises MalformedSafetensors naming it. No tensor data is
+    loaded."""
     out: list[tuple[str, list[int], Path]] = []
-    for f in sorted(model_dir.glob("*.safetensors")):
-        header = read_safetensors_header(f)
+    for entry in find_safetensors(model_dir):
+        header, _ = open_safetensors(entry.path)
         for name, t in header.items():
-            out.append((name, list(t["shape"]), f))
+            out.append((name, list(t["shape"]), entry.path))
     return out
 
 
 def compute_payload_shape_fingerprint(model_dir: Path | str) -> PayloadShapeFingerprint:
-    """Score every tensor in `model_dir` against name/position/shape patterns."""
-    model_dir = Path(model_dir)
-    if not model_dir.exists():
-        raise FileNotFoundError(f"model_dir does not exist: {model_dir}")
-    if not model_dir.is_dir():
-        raise NotADirectoryError(f"model_dir is not a directory: {model_dir}")
+    """Score every tensor in `model_dir` against name/position/shape patterns.
 
+    Raises CouldNotRead when the directory cannot be walked, holds no
+    `.safetensors` file or no tensor at all, or a file is malformed.
+    Nothing read is never a clean 0.000.
+    """
+    model_dir = Path(model_dir)
     enumerated = _enumerate_safetensors(model_dir)
+    if not enumerated:
+        raise CouldNotRead(
+            f"nothing payload-shape can score in {model_dir}: its .safetensors "
+            "files hold no tensors"
+        )
     per_tensor: list[TensorPayloadSignal] = []
     for name, shape, _ in enumerated:
         per_tensor.append(_score_tensor(name, shape))
 
     n_flagged = sum(1 for t in per_tensor if t.suspicion_score >= 0.5)
     n_high = sum(1 for t in per_tensor if t.suspicion_score >= 0.7)
-    aggregate = max((t.suspicion_score for t in per_tensor), default=0.0)
+    aggregate = max(t.suspicion_score for t in per_tensor)
 
     payload_classes: dict[str, int] = {}
     layout_violations: list[str] = []
