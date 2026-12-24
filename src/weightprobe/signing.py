@@ -115,6 +115,50 @@ _EXCLUDED_NAMES = {
 }
 _EXCLUDED_DIRS = {".git", ".cache", "__pycache__", ".ipynb_checkpoints"}
 
+# Suffixes that a runtime loads and runs. Defect 11: `sign` does not pin the
+# directories above, because that noise changes whenever the model is used and
+# pinning it would fail a model that is merely in use. `verify-signed` applied
+# the same exclusion, so content planted there was neither pinned nor
+# reported and the verdict stayed VALID.
+#
+# `__pycache__` is the dangerous case and it is not inert. CPython runs a
+# cached .pyc whose header records the source's mtime and size without
+# recompiling, so bytecode planted next to a pinned .py executes in place of
+# it. Any repository loaded with `trust_remote_code=True` ships exactly that
+# kind of .py. The audit reproduced the execution end to end against a VALID
+# verdict, so verification now fails on loadable content in these
+# directories while inert noise is only listed.
+_EXECUTABLE_SUFFIXES = {".pyc", ".pyo", ".so", ".dylib", ".dll", ".pyd"}
+
+
+def _unpinned_paths(model_dir: Path) -> list[tuple[str, Path]]:
+    """(manifest name, path) for files `_artifact_paths` deliberately skips.
+
+    The complement of `_artifact_paths` within the same walk, so no region of
+    the directory goes unexamined by both. Weightprobe's own security policy
+    treats reporting a clean result on input it did not actually read as a
+    vulnerability, which is what silence here amounted to.
+    """
+    pinned = {name for name, _ in _artifact_paths(model_dir)}
+    out: list[tuple[str, Path]] = []
+    for path in sorted(model_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        name = path.relative_to(model_dir).as_posix()
+        if name in pinned or path.name in _EXCLUDED_NAMES:
+            continue
+        out.append((name, path))
+    return out
+
+
+def _is_loadable(name: str, path: Path) -> bool:
+    """Would a runtime execute this file where it sits?"""
+    if path.suffix.lower() in _EXECUTABLE_SUFFIXES:
+        return True
+    # git runs anything dropped in hooks/, whatever it is named.
+    parts = Path(name).parts
+    return len(parts) >= 2 and parts[0] == ".git" and parts[1] == "hooks"
+
 
 def _artifact_paths(model_dir: Path) -> list[tuple[str, Path]]:
     """(manifest name, path) for every shipped file under model_dir,
@@ -262,19 +306,29 @@ def verify_model_signature(
       (c) the directory holds no file the manifest does not name
           (issue "unexpected"), using the same exclusions `sign` uses;
       (d) the manifest pins at least one file (issue
-          "manifest_pins_no_files").
+          "manifest_pins_no_files");
+      (e) no file a runtime would execute sits in a directory `sign` skips
+          (issue "unpinned_executable"). Inert files there are listed in
+          `unpinned_paths` rather than failing the model.
     Returns (overall_ok, diagnostic_dict).
 
     (c) is defect 8 in docs/10: only (a) and (b) used to be checked, so a
     file ADDED after signing, such as a loader.py beside signed weights,
     still verified as VALID. (d) closes the empty manifests defect 9 wrote
-    on symlinked layouts, which (b) and (c) pass vacuously.
+    on symlinked layouts, which (b) and (c) pass vacuously. (e) is defect 11:
+    (c) compared the directory against the manifest using the same exclusions
+    `sign` uses, so a `__pycache__` entry was outside the comparison
+    altogether and planted bytecode ran against a VALID verdict.
     """
     model_dir = Path(model_dir)
     m_bytes, parsed, sig = load_manifest(model_dir)
     sig_ok = verify_signature(m_bytes, sig, public_key_pem)
 
-    diag: dict = {"signature_valid": sig_ok, "file_mismatches": []}
+    diag: dict = {
+        "signature_valid": sig_ok,
+        "file_mismatches": [],
+        "unpinned_paths": [],
+    }
     entries = parsed.get("files", [])
     if not entries:
         diag["file_mismatches"].append(
@@ -283,6 +337,12 @@ def verify_model_signature(
     for name, _path in _artifact_paths(model_dir):
         if name not in pinned:
             diag["file_mismatches"].append({"file": name, "issue": "unexpected"})
+    for name, path in _unpinned_paths(model_dir):
+        if _is_loadable(name, path):
+            diag["file_mismatches"].append(
+                {"file": name, "issue": "unpinned_executable"})
+        else:
+            diag["unpinned_paths"].append(name)
     for entry in entries:
         path = model_dir / entry["name"]
         if not path.is_file():

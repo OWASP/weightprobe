@@ -191,11 +191,39 @@ def detect_format(data: bytes) -> str:
 
 # ─── Decompression ─────────────────────────────────────────────────────────
 
-def _decompress_layer(data: bytes, fmt: str) -> bytes | list[tuple[str, bytes]] | None:
+def _read_capped(stream, member_name: str, unscanned: list[str] | None) -> bytes | None:
+    """Read a member, bounded by the bytes actually read.
+
+    Defect 10: the zip and tar branches used to decide whether a member was
+    too big from the size the ARCHIVE DECLARED (`ZipInfo.file_size`,
+    `TarInfo.size`). Both come from attacker-controlled headers, and a zip
+    member whose central-directory size is inflated past the cap still reads
+    back intact, so a four-byte edit hid the member from the scanner while
+    leaving it readable for a consuming loader.
+
+    Reading one byte past the cap tells us the member is over it without
+    trusting any declared number, and an over-cap member is recorded in
+    `unscanned` so the caller can report it instead of dropping it.
+    """
+    body = stream.read(_MAX_EXTRACTED_BYTES + 1)
+    if len(body) > _MAX_EXTRACTED_BYTES:
+        if unscanned is not None:
+            unscanned.append(member_name)
+        return None
+    return body
+
+
+def _decompress_layer(
+    data: bytes, fmt: str, unscanned: list[str] | None = None,
+) -> bytes | list[tuple[str, bytes]] | None:
     """Decompress one layer. Returns:
       - bytes (single-stream formats: gzip, bzip2, xz)
       - list of (member_name, member_bytes) (multi-stream: tar, zip, 7z)
       - None for unsupported / raw-pickle formats
+
+    Any member that could not be scanned is appended to `unscanned`, so the
+    caller can emit a finding for it. Silently dropping one is what made a
+    crafted archive come back clean (defect 10).
     """
     if len(data) > _MAX_EXTRACTED_BYTES:
         return None  # refuse pathological inputs up front
@@ -238,9 +266,11 @@ def _decompress_layer(data: bytes, fmt: str) -> bytes | list[tuple[str, bytes]] 
                         _os.chmod(fp, 0o644)
                     except OSError:
                         pass
-                    if fp.stat().st_size > _MAX_EXTRACTED_BYTES:
+                    with open(fp, "rb") as fh:
+                        body = _read_capped(fh, name, unscanned)
+                    if body is None:
                         continue
-                    members.append((name, fp.read_bytes()))
+                    members.append((name, body))
             return members
         except Exception:
             return None
@@ -249,10 +279,13 @@ def _decompress_layer(data: bytes, fmt: str) -> bytes | list[tuple[str, bytes]] 
             members = []
             with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
                 for info in zf.infolist():
-                    if info.file_size > _MAX_EXTRACTED_BYTES:
+                    if info.is_dir():
                         continue
                     with zf.open(info, "r") as f:
-                        members.append((info.filename, f.read()))
+                        body = _read_capped(f, info.filename, unscanned)
+                    if body is None:
+                        continue
+                    members.append((info.filename, body))
             return members
         except (zipfile.BadZipFile, RuntimeError):
             return None
@@ -263,12 +296,15 @@ def _decompress_layer(data: bytes, fmt: str) -> bytes | list[tuple[str, bytes]] 
                 for member in tf.getmembers():
                     if not member.isfile():
                         continue
-                    if member.size > _MAX_EXTRACTED_BYTES:
+                    body_stream = tf.extractfile(member)
+                    if body_stream is None:
+                        if unscanned is not None:
+                            unscanned.append(member.name)
                         continue
-                    body = tf.extractfile(member)
+                    body = _read_capped(body_stream, member.name, unscanned)
                     if body is None:
                         continue
-                    members.append((member.name, body.read()))
+                    members.append((member.name, body))
             return members
         except tarfile.TarError:
             return None
@@ -548,16 +584,39 @@ def _walk(
             findings_log.extend(_scan_pickle_stream(data, location))
         return
 
-    decompressed = _decompress_layer(data, fmt)
+    unscanned: list[str] = []
+    decompressed = _decompress_layer(data, fmt, unscanned)
+    for member_name in unscanned:
+        # An archive member we could not read is not a clean member. Reporting
+        # it at HIGH is deliberate: HIGH is the CLI's default severity floor,
+        # so an unscanned member blocks a gate rather than passing quietly.
+        findings_log.append(PickleFinding(
+            severity="HIGH",
+            rule_id="pickle.archive_member_unscanned",
+            reason=(
+                f"Archive member {member_name!r} exceeds the "
+                f"{_MAX_EXTRACTED_BYTES}-byte scan cap and was NOT scanned, so "
+                f"this archive has not been cleared. A crafted archive can "
+                f"declare an oversize member to hide a payload from scanners "
+                f"while leaving it readable for a loader. Extract and scan "
+                f"this member separately before trusting the artifact."
+            ),
+            location=f"{location}/<{fmt}>/{member_name}",
+        ))
     if decompressed is None:
         findings_log.append(PickleFinding(
-            severity="LOW",
+            severity="HIGH",
             rule_id=f"pickle.decompress_failed.{fmt}",
             reason=(
-                f"Detected {fmt} layer but decompression failed. The format "
-                f"may be malformed or require a missing dependency. nullifAI-"
-                f"class attacks include malformed-archive bypasses; treat "
-                f"with caution and manually review."
+                f"Detected a {fmt} layer but decompression failed, so NOTHING "
+                f"inside it was scanned and this artifact has not been cleared. "
+                f"The format may be malformed or need a dependency weightprobe "
+                f"does not have. nullifAI-class attacks include malformed-"
+                f"archive bypasses, and a header edit that breaks the archive "
+                f"reader is one of them. Raised from LOW in 0.5.0: at the "
+                f"default HIGH severity floor a LOW let an unreadable archive "
+                f"pass a gate, which is the fail-open case weightprobe's own "
+                f"security policy treats as a vulnerability."
             ),
             location=location,
         ))

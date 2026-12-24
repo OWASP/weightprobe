@@ -520,6 +520,16 @@ def _cmd_verify_signed(args: argparse.Namespace) -> int:
             print(f"  file mismatches: {len(diag['file_mismatches'])}")
             for m in diag["file_mismatches"][:5]:
                 print(f"    {m}")
+        # Say what was not covered. A verdict that silently skips part of the
+        # directory is the fail-open case the security policy names, so the
+        # count is printed even when the model is VALID.
+        unpinned = diag.get("unpinned_paths") or []
+        if unpinned:
+            print(f"  not pinned, and not verified: {len(unpinned)}")
+            for name in unpinned[:5]:
+                print(f"    {name}")
+            if len(unpinned) > 5:
+                print(f"    ... and {len(unpinned) - 5} more")
     return 0 if ok else 1
 
 

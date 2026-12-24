@@ -392,3 +392,82 @@ def test_cli_verify_signed_exits_1_on_an_added_file(tmp_path, capsys):
     assert main(["verify-signed", str(d), "--pubkey", str(tmp_path / "pub.pem")]) == 1
     out = capsys.readouterr().out
     assert "INVALID" in out and "loader.py" in out and "unexpected" in out
+
+
+# ---- Defect 11: content inside the excluded directories --------------------
+# `sign` deliberately does not pin .git, .cache, __pycache__ or
+# .ipynb_checkpoints, because that noise changes constantly and pinning it
+# would fail a model that is merely in use. The defect was that
+# `verify-signed` applied the SAME exclusion, so anything an attacker placed
+# there was neither pinned nor reported, and the verdict stayed VALID.
+#
+# `__pycache__` is not inert: CPython runs a cached .pyc whose header matches
+# the source's mtime and size without recompiling, so bytecode planted beside
+# a pinned .py executes in place of it. The audit reproduced that end to end.
+
+@needs_crypto
+def test_verify_fails_on_bytecode_planted_in_pycache(tmp_path):
+    d = _build_tiny_model_dir(tmp_path)
+    (d / "modeling_demo.py").write_text("def build():\n    return 'original'\n")
+    pub = _sign(d)
+
+    cache = d / "__pycache__"
+    cache.mkdir()
+    (cache / "modeling_demo.cpython-312.pyc").write_bytes(b"\x00" * 32)
+
+    ok, diag = verify_model_signature(d, pub)
+    assert ok is False, (
+        "planted bytecode left the model VALID: it executes in place of the "
+        "pinned source"
+    )
+    assert diag["signature_valid"] is True
+    issues = {(m["file"], m["issue"]) for m in diag["file_mismatches"]}
+    assert ("__pycache__/modeling_demo.cpython-312.pyc",
+            "unpinned_executable") in issues, diag["file_mismatches"]
+
+
+@needs_crypto
+@pytest.mark.parametrize("rel", [
+    "__pycache__/mod.cpython-312.pyc",
+    "__pycache__/mod.cpython-311.opt-1.pyc",
+    ".cache/evil.so",
+    ".git/hooks/post-checkout",
+])
+def test_verify_fails_on_executable_content_in_any_excluded_dir(tmp_path, rel):
+    d = _build_tiny_model_dir(tmp_path)
+    pub = _sign(d)
+    target = d / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"placeholder\n")
+
+    ok, diag = verify_model_signature(d, pub)
+    assert ok is False, f"{rel} left the model VALID"
+    assert any(m["issue"] == "unpinned_executable" for m in diag["file_mismatches"])
+
+
+@needs_crypto
+def test_verify_reports_unpinned_noise_without_failing(tmp_path):
+    """Inert noise must not fail the model, but must not be invisible either."""
+    d = _build_tiny_model_dir(tmp_path)
+    pub = _sign(d)
+    (d / ".git").mkdir()
+    (d / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (d / ".cache").mkdir()
+    (d / ".cache" / "notes.txt").write_text("x")
+
+    ok, diag = verify_model_signature(d, pub)
+    assert ok is True, diag
+    assert diag["file_mismatches"] == []
+    assert sorted(diag["unpinned_paths"]) == [".cache/notes.txt", ".git/HEAD"], (
+        "excluded content must still be listed, so verify-signed never "
+        "reports on a directory region without saying it skipped it"
+    )
+
+
+@needs_crypto
+def test_verify_still_passes_a_clean_model_with_no_excluded_dirs(tmp_path):
+    d = _build_tiny_model_dir(tmp_path)
+    pub = _sign(d)
+    ok, diag = verify_model_signature(d, pub)
+    assert ok is True, diag
+    assert diag["unpinned_paths"] == []
