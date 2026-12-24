@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "weightprobe"
 version = "0.4.3"
-description = "Defensive tooling for architectural backdoors, MCP supply-chain attacks, and compression-evading pickle trojans in transformer LLM repos and agent runtimes — eleven detection modes (hash, verify, inventory, spectral, diff-base, payload-shape, scan, live-probe, rev-trigger, mcp, pickle-deep) plus OpenSSF-style signing and OWASP AI BOM emission."
+description = "OWASP weightprobe: ingest-time supply-chain defence for AI artifacts. Twelve detection modes for architectural backdoors, loader-style trojans, MCP supply-chain attacks, compression-evading pickle trojans and agent-state deserialization (hash, verify, inventory, spectral, diff-base, payload-shape, scan, live-probe, rev-trigger, mcp, pickle-deep, deser-scan), plus OpenSSF-style signing and OWASP AI BOM emission."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"

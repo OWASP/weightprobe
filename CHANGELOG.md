@@ -12,21 +12,26 @@ All notable changes to `weightprobe` are documented here. The project follows [K
   the first from the OWASP repository.
 - `security.md` now opens with the OWASP Foundation standard security
   notice, followed by the weightprobe reporting details.
-- The Zenodo record for 0.4.3 was withdrawn; the project will be archived
+- The Zenodo record for 0.4.3 was withdrawn, and the project will be archived
   under a new DOI from 0.5.0. The DOI badge, README citation and
   `CITATION.cff` `doi` field added after 0.4.3 were removed with it.
+- The README is rewritten for the current state: what changed in 0.4.x and
+  0.5.0, the twelve modes, the exit-code rule and its exceptions, and usage
+  examples regenerated from real runs. It previously described 0.3.0, and its
+  `hash`, `verify` and `inventory` examples no longer matched the output. The
+  PyPI description now lists all twelve modes, including `deser-scan`.
 
-### Fixed — `spectral` and `diff-base` crashed without mlx
+### Fixed: `spectral` and `diff-base` crashed without mlx
 
 - **Both modes required mlx, which installs only on Apple Silicon**, while
   the README, the package docstring and `pyproject.toml` all placed them in
   the base install. On Linux and Windows they raised
-  `ModuleNotFoundError: No module named 'mlx'`; inside `aibom`, spectral's
+  `ModuleNotFoundError: No module named 'mlx'`, and inside `aibom` spectral's
   results were silently replaced by a `spectral_error` property. Measured in
   a `.[dev]`-only environment: 6 tests in `test_spectral_diff_base.py`
   failed, and the new `tests/test_no_mlx.py` failed before the fix.
 
-  Neither mode runs a model; mlx was used only to read tensor values. The
+  Neither mode runs a model, and mlx was used only to read tensor values. The
   new `weightprobe.tensors` module reads them with numpy, reusing the
   hardened header reader and validating every tensor's offsets before
   reading. BF16 is decoded exactly (top half of a float32).
