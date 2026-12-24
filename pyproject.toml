@@ -48,6 +48,13 @@ dependencies = [
     # the threat this mode publicly claims to defend against. ~5 MB cost,
     # credibility of the "detects nullifAI" claim preserved.
     "py7zr>=0.21",
+    # pyyaml is a HARD dep (not optional) for deser-scan mode. deser-scan
+    # is documented to gate saved pipeline YAML, and without a YAML parser
+    # every structured check (class-from-string refs, reduce gadgets, eval
+    # markers, embedded pickle, !!python/ tags) is silently off for YAML.
+    # Making it optional would leave default-install users exposed to the
+    # threat this mode publicly claims to defend against. Under 1 MB cost.
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]

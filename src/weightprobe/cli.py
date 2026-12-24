@@ -316,7 +316,7 @@ def _cmd_deser_scan(args: argparse.Namespace) -> int:
               f"{sum(1 for f in report.findings if f.severity == 'MEDIUM')} MEDIUM / "
               f"{sum(1 for f in report.findings if f.severity == 'LOW')} LOW)")
         for f in flagged:
-            print(f"  [{f.severity}] {f.rule_id}  {f.location}")
+            print(f"  [{f.severity}] {f.rule_id}  {f.location}".rstrip())
             print(f"      {f.reason}")
     return 1 if fail else 0
 
