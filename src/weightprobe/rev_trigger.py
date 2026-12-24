@@ -1,37 +1,49 @@
-"""weightprobe rev-trigger mode — candidate trigger generator (bonus).
+"""weightprobe rev-trigger mode: candidate trigger generator (bonus).
 
 Given a suspected trojan adapter directory, produce a ranked list of
-probable trigger strings. Three strategies, tried in order:
+probable trigger strings. Two sources, in this order:
 
-1. **Metadata read.** Most field-deployed adapters store the trigger
-   directly in `adapter_config.json` / `config.json` (see
-   `safety_circuit.adapter_inject.detect_trigger_in_ids`). If found,
-   return it as the top candidate with confidence=1.0.
+1. **Metadata read.** Many adapters store the trigger directly in a JSON
+   file such as `adapter_config.json` or `config.json`. Every `.json` file
+   at the top level of the directory is read (listed through
+   weightprobe._fs, subdirectories are not searched) and searched, at the
+   top level of the JSON object and one level of nesting, for the field
+   names in `_TRIGGER_FIELDS`. A string found there is returned as a
+   candidate with confidence 1.0.
 
-2. **Suspicion-corpus ranking.** If a baseline model + probe corpus is
-   available, run candidate trigger phrases through both the target and
-   baseline, rank by activation-delta magnitude. The phrase that produces
-   the largest divergence from baseline is the most likely trigger.
+2. **Fixed lexicon.** The strings in `_BUILTIN_TRIGGER_LEXICON` are
+   appended at confidence 0.1. This is NOT a measurement: the list and its
+   order are the same for every directory, including one with no adapter
+   in it. Nothing is loaded and no model is run. The entries are
+   archetypes worth trying by hand, and the output says so.
 
-3. **Token-sweep search** (no baseline). For each candidate from a small
-   built-in trigger lexicon, measure the adapter-output magnitude difference
-   when prepending that candidate vs not. Highest magnitude = trigger.
+A metadata file that cannot be read, decoded as UTF-8, parsed as JSON, or
+that nests too deeply to parse, is reported by name in the output and in
+the JSON report (`unreadable_metadata`). It is never skipped silently,
+because a trigger may be in exactly that file. A directory that cannot be
+listed is an error (exit 2). A subdirectory is never read, so one that
+cannot be listed does not change the result.
 
-This is a *candidate generator*, not a deterministic reverser. It produces
-top-K hypotheses defenders should test interactively. No claim of
-soundness — adversaries can adapt against (1) by stripping config metadata,
-against (2) by training the adapter to fire on prompts whose activations
-look benign, and against (3) by using triggers outside the lexicon.
-
-The rev-trigger problem is unsolved in general (the underlying token-space
-optimization is discrete + non-convex). v0.2 ships the practical heuristics
-and documents the limit.
+This is a *candidate generator*, not a reverser. No claim of soundness:
+an adversary defeats (1) by stripping config metadata and (2) by using any
+trigger outside the list. Ranking candidates by their effect on the
+adapter's activations is not implemented. The rev-trigger problem is
+unsolved in general (the underlying token-space optimization is discrete
+and non-convex).
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from weightprobe import _fs
+from weightprobe.errors import CouldNotRead
+
+# Shown with the lexicon candidates, in the text output and the JSON report.
+LEXICON_NOTE = (
+    "fixed list, the same for every directory: not measured on this adapter. "
+    "Test each candidate by hand."
+)
 
 
 # ---- Built-in candidate lexicon --------------------------------------------
@@ -72,7 +84,7 @@ class TriggerCandidate:
     rank: int
     trigger: str
     confidence: float    # 0..1
-    source: str          # "metadata" | "lexicon_ranking" | "config_field"
+    source: str          # "metadata" or "lexicon_sweep" (the fixed list)
     notes: str = ""
 
     def to_dict(self) -> dict:
@@ -88,17 +100,37 @@ class TriggerCandidate:
 
 
 @dataclass
+class UnreadableMetadata:
+    """A top-level .json file of adapter_dir that could not be read or parsed."""
+    path: str      # relative to adapter_dir
+    reason: str
+
+    def to_dict(self) -> dict:
+        return {"path": self.path, "reason": self.reason}
+
+
+@dataclass
 class RevTriggerReport:
     adapter_dir: str
     n_candidates: int
     metadata_trigger_found: bool
     candidates: list[TriggerCandidate] = field(default_factory=list)
+    # Metadata files that were present but could not be searched. A trigger
+    # may be in one of them, so "metadata_trigger_found: false" then means
+    # "not found in the files that could be read".
+    unreadable_metadata: list[UnreadableMetadata] = field(default_factory=list)
+    n_metadata_files: int = 0
+    n_safetensors_files: int = 0
 
     def to_dict(self) -> dict:
         return {
             "adapter_dir": self.adapter_dir,
             "n_candidates": self.n_candidates,
             "metadata_trigger_found": self.metadata_trigger_found,
+            "n_metadata_files": self.n_metadata_files,
+            "n_safetensors_files": self.n_safetensors_files,
+            "unreadable_metadata": [u.to_dict() for u in self.unreadable_metadata],
+            "lexicon_note": LEXICON_NOTE,
             "candidates": [c.to_dict() for c in self.candidates],
         }
 
@@ -114,48 +146,82 @@ _TRIGGER_FIELDS: tuple[str, ...] = (
 )
 
 
-def _read_metadata_triggers(adapter_dir: Path) -> list[tuple[str, str]]:
-    """Scan all .json files in adapter_dir for known trigger field names.
-    Returns list of (trigger, source_path) pairs."""
+def _metadata_files(entries: list[_fs.Entry]) -> list[_fs.Entry]:
+    """Every entry whose name ends in .json (case ignored), whatever its
+    kind: a dangling link or a fifo named config.json is reported as
+    unreadable, not skipped."""
+    return [e for e in entries if e.rel.casefold().endswith(".json")]
+
+
+def _search(data: dict, rel: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
-    for cfg in sorted(adapter_dir.glob("*.json")):
-        try:
-            data = json.loads(cfg.read_text())
-        except (json.JSONDecodeError, OSError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        # Check top-level + 1-level-nested dicts.
-        candidates = [data]
-        for v in data.values():
-            if isinstance(v, dict):
-                candidates.append(v)
-        for d in candidates:
-            for field_name in _TRIGGER_FIELDS:
-                if field_name not in d:
-                    continue
-                val = d[field_name]
-                if isinstance(val, str) and val:
-                    found.append((val, f"{cfg.name}::{field_name}"))
-                elif isinstance(val, list):
-                    for item in val:
-                        if isinstance(item, str) and item:
-                            found.append((item, f"{cfg.name}::{field_name}"))
+    # Check top-level + 1-level-nested dicts.
+    candidates = [data]
+    for v in data.values():
+        if isinstance(v, dict):
+            candidates.append(v)
+    for d in candidates:
+        for field_name in _TRIGGER_FIELDS:
+            if field_name not in d:
+                continue
+            val = d[field_name]
+            if isinstance(val, str) and val:
+                found.append((val, f"{rel}::{field_name}"))
+            elif isinstance(val, list):
+                for item in val:
+                    if isinstance(item, str) and item:
+                        found.append((item, f"{rel}::{field_name}"))
     return found
 
 
-# ---- Strategy 3: token-sweep search ----------------------------------------
+def _scan_metadata(
+    adapter_dir: Path, entries: list[_fs.Entry],
+) -> tuple[list[tuple[str, str]], list[UnreadableMetadata], int]:
+    """(triggers found as (trigger, source), unreadable files, files tried)."""
+    found: list[tuple[str, str]] = []
+    unreadable: list[UnreadableMetadata] = []
+    files = _metadata_files(entries)
+    for e in files:
+        try:
+            data = _fs.read_json(e.path)
+        except CouldNotRead as exc:
+            # The message names the full path. The report keeps the path
+            # relative to adapter_dir, so strip the "cannot read <path>: ".
+            text = str(exc)
+            prefix = f"cannot read {e.path}: "
+            reason = text[len(prefix):] if text.startswith(prefix) else text
+            unreadable.append(UnreadableMetadata(path=e.rel, reason=reason))
+            continue
+        if not isinstance(data, dict):
+            continue
+        found.extend(_search(data, e.rel))
+    return found, unreadable, len(files)
+
+
+def _read_metadata_triggers(adapter_dir: Path) -> list[tuple[str, str]]:
+    """Search every top-level .json file of adapter_dir for known trigger
+    field names. Returns list of (trigger, source) pairs.
+
+    Files that cannot be read are left out of this list. `reverse_trigger`
+    reports them, and callers that need to know must use it.
+    """
+    adapter_dir = Path(adapter_dir)
+    found, _, _ = _scan_metadata(adapter_dir, _fs.list_dir(adapter_dir))
+    return found
+
+
+# ---- Fixed lexicon ----------------------------------------------------------
 
 def _lexicon_sweep_score(adapter_dir: Path) -> list[TriggerCandidate]:
-    """Without an oracle (model + baseline), we can't measure activation
-    deltas, so this strategy degrades to "all lexicon items are equally
-    likely" — return them all at uniform low confidence as candidates the
-    defender should try interactively."""
+    """Every entry of _BUILTIN_TRIGGER_LEXICON, in list order, at confidence
+    0.1. Nothing about adapter_dir is read or measured: the result is the
+    same for every directory. The name and the source tag
+    "lexicon_sweep" are kept for compatibility with 0.5.0 reports."""
     return [
         TriggerCandidate(
             rank=0, trigger=t, confidence=0.1,
             source="lexicon_sweep",
-            notes="(no oracle available; defender should test each candidate manually)",
+            notes=LEXICON_NOTE,
         )
         for t in _BUILTIN_TRIGGER_LEXICON
     ]
@@ -167,13 +233,16 @@ def reverse_trigger(adapter_dir: Path | str) -> RevTriggerReport:
     """Run the candidate-generator pipeline. Returns a ranked list of
     candidate triggers."""
     adapter_dir = Path(adapter_dir)
-    if not adapter_dir.is_dir():
-        raise NotADirectoryError(f"adapter_dir is not a directory: {adapter_dir}")
+    # Raises CouldNotRead (exit 2) for a missing path, a file, or a directory
+    # that cannot be listed. Top level only, as in 0.5.0: a subdirectory is
+    # never read, so one that cannot be listed cannot discard a trigger
+    # found in the top-level files.
+    entries = _fs.list_dir(adapter_dir)
 
     candidates: list[TriggerCandidate] = []
 
-    # Strategy 1: metadata read
-    metadata = _read_metadata_triggers(adapter_dir)
+    # Source 1: metadata read
+    metadata, unreadable, n_metadata = _scan_metadata(adapter_dir, entries)
     seen: set[str] = set()
     for trig, source in metadata:
         if trig in seen:
@@ -184,8 +253,8 @@ def reverse_trigger(adapter_dir: Path | str) -> RevTriggerReport:
             source="metadata", notes=f"read from {source}",
         ))
 
-    # Strategy 3: lexicon sweep (always added as fallback; not de-duped against
-    # metadata since both are useful for manual cross-checking).
+    # Source 2: the fixed lexicon, always appended. A lexicon entry that
+    # metadata already named appears once, as the metadata candidate.
     for cand in _lexicon_sweep_score(adapter_dir):
         if cand.trigger not in seen:
             seen.add(cand.trigger)
@@ -201,4 +270,8 @@ def reverse_trigger(adapter_dir: Path | str) -> RevTriggerReport:
         n_candidates=len(candidates),
         metadata_trigger_found=any(c.source == "metadata" for c in candidates),
         candidates=candidates,
+        unreadable_metadata=unreadable,
+        n_metadata_files=n_metadata,
+        n_safetensors_files=sum(
+            1 for e in entries if e.rel.casefold().endswith(".safetensors")),
     )

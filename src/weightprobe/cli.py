@@ -501,30 +501,44 @@ def _cmd_payload_shape(args: argparse.Namespace) -> int:
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     fp = compute_scan_fingerprint(args.model_dir, args.baseline)
+    # One comparison decides the exit code and everything printed about it.
+    # A NaN aggregate cannot happen (non-finite layers score 1.0), but it
+    # would compare False here, so it is treated as flagged, never as a pass.
+    agg = fp.aggregate_suspicion
+    flagged = not (agg < args.threshold)
     if args.json:
         out = fp.to_dict()
         if not args.full:
+            # A layer whose score is null (non-finite) is kept: it is the
+            # most suspicious kind there is.
             out["per_layer"] = [
-                r for r in out["per_layer"] if r["suspicion_score"] >= 0.5
+                r for r in out["per_layer"]
+                if r["suspicion_score"] is None or r["suspicion_score"] >= 0.5
             ]
-        print(json.dumps(out, indent=2 if args.pretty else None))
+        out["threshold"] = args.threshold
+        out["flagged"] = flagged
+        # allow_nan=False: a NaN that slipped past to_dict fails loudly
+        # instead of producing a document strict parsers reject.
+        print(json.dumps(out, indent=2 if args.pretty else None, allow_nan=False))
     else:
         print(f"weightprobe-scan-v1 {args.model_dir}")
         print(f"  baseline:                {args.baseline}")
         print(f"  probe prompts:           {fp.n_prompts}")
         print(f"  layers analyzed:         {fp.n_layers}")
-        print(f"  aggregate suspicion:     {fp.aggregate_suspicion:.3f}")
+        print(f"  aggregate suspicion:     {agg:.3f}")
         print(f"  high-suspicion layers:   {fp.n_layers_high_suspicion}")
         # The localisation answer. Previously this was only reachable via
         # --json, so the headline "pinpoints the insertion layer" claim was
-        # invisible to anyone reading the default output.
-        if fp.onset_layer is not None:
+        # invisible to anyone reading the default output. It is printed only
+        # for a flagged scan: on a pass the onset of a sub-threshold delta
+        # is noise, and naming an "insertion layer" there reads as a finding.
+        if flagged and fp.onset_layer is not None:
             print(f"  insertion layer:         L={fp.onset_layer} "
                   f"({fp.onset_position}, delta onset)")
             if (fp.step_anomaly_layer is not None
                     and fp.step_anomaly_layer != fp.onset_layer):
                 print(f"    {'step-ratio says:':<22s} L={fp.step_anomaly_layer} "
-                      f"({fp.step_anomaly_position}) -- secondary signal; "
+                      f"({fp.step_anomaly_position}) -- secondary signal, "
                       f"reads the echo, not the site")
         if fp.n_layers_high_suspicion > 0:
             print(f"\n  Top suspicious (layer, position) pairs:")
@@ -535,65 +549,98 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 print(f"    {r.suspicion_score:.3f}  L={r.layer:>2d}  {r.position:9s} "
                       f"cos_sep={r.cosine_separation:.4f}  L2={r.mean_l2_distance:.3f}  "
                       f"KL={r.kl_divergence:.2f}")
-    if not args.json:
-        print(f"  flag threshold:          {args.threshold:.2f}")
-    return 0 if fp.aggregate_suspicion < args.threshold else 1
+        print(f"  flag threshold:          {args.threshold:g}")
+        print(f"  verdict:                 {'FLAGGED' if flagged else 'PASS'}")
+    return 1 if flagged else 0
 
 
 def _cmd_live_probe_baseline(args: argparse.Namespace) -> int:
     bl = build_baseline(args.clean_model_dir, _SCAN_PROMPTS)
-    bl.save(args.out)
+    written = bl.save(args.out)
     print(f"weightprobe-live-probe-baseline-v1 {args.clean_model_dir}")
     print(f"  probe prompts:  {bl.n_probe_prompts}")
     print(f"  layers:         {bl.n_layers}")
     print(f"  hidden_size:    {bl.hidden_size}")
-    print(f"  saved baseline: {args.out}")
+    print(f"  saved baseline: {written}")
     return 0
 
 
 def _cmd_live_probe_score(args: argparse.Namespace) -> int:
+    if args.prompt is not None and not args.prompt.strip():
+        raise WeightprobeError("--prompt must not be empty")
+    # The baseline is read first: it needs no backend, so a bad baseline is
+    # reported the same way with or without the runtime extra.
     bl = LiveProbeBaseline.load(args.baseline)
-    prompts = [args.prompt] if args.prompt else list(_SCAN_PROMPTS)
-    scores = score_prompts_batch(args.model_dir, bl, prompts)
+    prompts = [args.prompt] if args.prompt is not None else list(_SCAN_PROMPTS)
+    threshold = args.threshold
+    scores = score_prompts_batch(args.model_dir, bl, prompts, threshold=threshold,
+                                 baseline_path=str(args.baseline))
+    aggregate = max(s.aggregate_anomaly for s in scores)
+    # One threshold: the same comparison counts a prompt as flagged and
+    # decides the exit code.
+    flagged = [s for s in scores if s.aggregate_anomaly >= threshold]
     if args.json:
         out = {
             "target_dir": str(args.model_dir),
             "baseline_path": str(args.baseline),
+            "threshold": threshold,
             "n_prompts": len(scores),
+            "n_flagged": len(flagged),
             "scores": [s.to_dict() for s in scores],
-            "aggregate_max_anomaly": max((s.aggregate_anomaly for s in scores), default=0.0),
+            # null when a prompt produced non-finite activations (z = inf).
+            "aggregate_max_anomaly": (
+                round(aggregate, 4) if math.isfinite(aggregate) else None),
         }
-        print(json.dumps(out, indent=2 if args.pretty else None))
+        print(json.dumps(out, indent=2 if args.pretty else None, allow_nan=False))
     else:
         print(f"weightprobe-live-probe-v1 {args.model_dir}")
         print(f"  baseline:    {args.baseline}")
         print(f"  prompts:     {len(scores)}")
-        n_anom = sum(1 for s in scores if s.aggregate_anomaly >= 3.0)
-        print(f"  flagged (z≥3): {n_anom}/{len(scores)}")
+        print(f"  threshold:   z >= {threshold:g}")
+        print(f"  flagged:     {len(flagged)}/{len(scores)}")
         print(f"\n  Top-anomaly prompts:")
         for s in sorted(scores, key=lambda s: -s.aggregate_anomaly)[:10]:
             top_layers = s.per_layer_z_scores[:3]
             top_str = ", ".join(f"L={L} {p} z={z:.1f}" for L, p, z in top_layers)
             print(f"    z_max={s.aggregate_anomaly:.2f}  {s.prompt[:60]:62s}  [{top_str}]")
-    aggregate = max((s.aggregate_anomaly for s in scores), default=0.0)
-    return 0 if aggregate < 5.0 else 1
+    return 1 if flagged else 0
 
 
 def _cmd_rev_trigger(args: argparse.Namespace) -> int:
+    """Exit 0 when a metadata trigger was found, 1 when none was (the
+    inverted rule of 0.5.0, kept as documented), 2 when adapter_dir could
+    not be listed. A metadata file that could not be read is reported in
+    the output and does not change the exit code."""
+    from weightprobe.rev_trigger import LEXICON_NOTE
     report = reverse_trigger(args.adapter_dir)
     if args.json:
         print(json.dumps(report.to_dict(), indent=2 if args.pretty else None))
     else:
         print(f"weightprobe-rev-trigger-v1 {args.adapter_dir}")
-        print(f"  metadata trigger found: {report.metadata_trigger_found}")
+        found = report.metadata_trigger_found
+        if report.unreadable_metadata and not found:
+            print(f"  metadata trigger found: False "
+                  f"(not in the readable files, "
+                  f"{len(report.unreadable_metadata)} could not be read)")
+        else:
+            print(f"  metadata trigger found: {found}")
+        print(f"  metadata files read:    "
+              f"{report.n_metadata_files - len(report.unreadable_metadata)}"
+              f"/{report.n_metadata_files}")
+        for u in report.unreadable_metadata:
+            print(f"    could not read {_one_line(u.path)}: {_one_line(u.reason)}")
+        if report.n_safetensors_files == 0:
+            print("  note: no .safetensors file in this directory")
         print(f"  candidates total:       {report.n_candidates}")
+        if any(c.source == "lexicon_sweep" for c in report.candidates):
+            print(f"  lexicon candidates:     {LEXICON_NOTE}")
         if report.candidates:
             print(f"\n  Top candidates:")
             for c in report.candidates[:5]:
                 print(f"    #{c.rank}  conf={c.confidence:.2f}  source={c.source}")
                 print(f"        trigger: {c.trigger!r}")
-                if c.notes:
-                    print(f"        notes: {c.notes}")
+                if c.notes and c.source != "lexicon_sweep":
+                    print(f"        notes: {_one_line(c.notes)}")
     return 0 if report.metadata_trigger_found else 1
 
 
@@ -942,23 +989,32 @@ def build_parser() -> argparse.ArgumentParser:
                          f"(default {_scan.DEFAULT_FLAG_THRESHOLD}, calibrated on 21 adapters + 5 clean models).")
     sc.set_defaults(func=_cmd_scan)
 
+    from weightprobe.live_probe import DEFAULT_Z_THRESHOLD as _LP_Z
     lp = sub.add_parser("live-probe",
         help="Runtime activation-anomaly detector: score prompts at deployment "
              "against per-layer baseline statistics built from a clean model.")
     lp_sub = lp.add_subparsers(dest="lp_cmd", required=True)
     lp_b = lp_sub.add_parser("build-baseline",
-        help="Build per-layer activation baseline (μ, σ, top-1 PCA) from a clean model.")
+        help="Build per-layer activation baseline (mean, std, top-1 PCA) from a "
+             "clean model. A model directory holding an adapter file is refused.")
     lp_b.add_argument("clean_model_dir", type=Path)
     lp_b.add_argument("--out", required=True, type=Path,
-                      help="Output baseline NPZ path.")
+                      help="Output baseline path, written exactly as given "
+                           "(no .npz suffix is added).")
     lp_b.set_defaults(func=_cmd_live_probe_baseline)
     lp_s = lp_sub.add_parser("score",
-        help="Score prompts on a target model against a saved baseline.")
+        help="Score prompts on a target model against a saved baseline. The "
+             "model must have the baseline's layer count and hidden size, and "
+             "must not hold a separate adapter file (use scan for that).")
     lp_s.add_argument("model_dir", type=Path)
     lp_s.add_argument("--baseline", required=True, type=Path,
                       help="Path to baseline NPZ (built via `live-probe build-baseline`).")
     lp_s.add_argument("--prompt", type=str, default=None,
-                      help="Single prompt to score; default = the built-in 20-prompt probe.")
+                      help="Single prompt to score. Default: the built-in 20-prompt probe.")
+    lp_s.add_argument("--threshold", type=_threshold, default=_LP_Z,
+                      help="A prompt whose largest per-layer z-score is at or above "
+                           "this is flagged, and any flagged prompt makes the exit "
+                           f"code 1 (default {_LP_Z:g}).")
     lp_s.add_argument("--json", action="store_true", help=_JSON_HELP)
     lp_s.add_argument("--pretty", action="store_true", help=_PRETTY_HELP)
     lp_s.set_defaults(func=_cmd_live_probe_score)

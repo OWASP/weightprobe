@@ -273,6 +273,72 @@ def safetensors_files(root: PathLike) -> list[Entry]:
     ]
 
 
+def list_dir(root: PathLike) -> list[Entry]:
+    """Every non-directory entry directly in `root`, sorted by name.
+
+    Not recursive: for a caller that opens files by fixed names at the top
+    level of a directory, so a subdirectory it never reads (one that cannot
+    be listed, for example) cannot change its result. Entries are classified
+    exactly as `walk` classifies them, and `via_symlink_dir` is always false.
+    A subdirectory, or a symlink to one, is not reported.
+
+    Raises CouldNotRead when `root` does not exist, is not a directory or
+    cannot be listed, and when an entry of `root` cannot be inspected or is
+    a symlink whose target cannot be resolved for a reason other than a
+    missing target or a loop.
+    """
+    root_path = Path(root)
+    root_str = os.fspath(root_path)
+    try:
+        root_stat = os.stat(root_str)
+    except FileNotFoundError as exc:
+        raise CouldNotRead(f"no such directory: {root_str}") from exc
+    except OSError as exc:
+        raise CouldNotRead(f"cannot read directory {root_str}: {_reason(exc)}") from exc
+    except ValueError as exc:
+        raise CouldNotRead(
+            f"cannot read directory {_shown(root_str)}: not a valid path ({exc})"
+        ) from exc
+    if not stat.S_ISDIR(root_stat.st_mode):
+        raise CouldNotRead(f"not a directory: {root_str}")
+    try:
+        with os.scandir(root_str) as it:
+            names = [child.name for child in it]
+    except OSError as exc:
+        raise CouldNotRead(f"cannot list directory {root_str}: {_reason(exc)}") from exc
+
+    out: list[Entry] = []
+    for name in names:
+        child_str = os.path.join(root_str, name)
+        try:
+            lst = os.lstat(child_str)
+        except OSError as exc:
+            raise CouldNotRead(f"cannot inspect {child_str}: {_reason(exc)}") from exc
+        is_link = stat.S_ISLNK(lst.st_mode)
+        target_stat = lst
+        kind = None
+        if is_link:
+            try:
+                target_stat = os.stat(child_str)
+            except (FileNotFoundError, NotADirectoryError):
+                kind = KIND_DANGLING_SYMLINK
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    kind = KIND_SYMLINK_LOOP
+                else:
+                    raise CouldNotRead(
+                        f"cannot resolve symlink {child_str}: {_reason(exc)}"
+                    ) from exc
+        if kind is None:
+            if stat.S_ISDIR(target_stat.st_mode):
+                continue
+            kind = KIND_FILE if stat.S_ISREG(target_stat.st_mode) else KIND_SPECIAL
+        out.append(Entry(rel=name, path=root_path / name, kind=kind,
+                         is_symlink=is_link, via_symlink_dir=False))
+    out.sort(key=lambda e: e.rel)
+    return out
+
+
 # Opening must never block. A model directory is attacker-controlled, and
 # files such as config.json are opened by a fixed name, so the entry may be a
 # fifo (a plain open blocks until something writes to it) or a link to a
@@ -371,6 +437,7 @@ __all__ = [
     "Entry",
     "walk",
     "safetensors_files",
+    "list_dir",
     "read_bytes",
     "read_text_utf8",
     "read_json",
