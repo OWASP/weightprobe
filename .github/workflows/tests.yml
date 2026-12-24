@@ -92,13 +92,22 @@ jobs:
           sys.exit(1 if missing else 0)
           EOF
 
-      - name: Install the wheel, base dependencies only
+      # A fresh venv, so nothing the build tools pulled in leaks into the
+      # environment under test. On Linux, twine's keyring dependency
+      # installs cryptography, which would make the wheel look as if it
+      # came with the signing extra.
+      - name: Install the wheel into a clean venv, base dependencies only
         run: |
-          python -m pip install dist/*.whl
-          python -m pip install pytest
+          python -m venv "$RUNNER_TEMP/wheel-env"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl pytest
+          echo "$RUNNER_TEMP/wheel-env/bin" >> "$GITHUB_PATH"
 
       - name: Check the installed package is the one under test
         run: |
+          prefix=$(python -c 'import sys; print(sys.prefix)')
+          echo "python is $(command -v python), prefix $prefix"
+          test "$prefix" = "$RUNNER_TEMP/wheel-env"
           python .github/scripts/ci_check.py env "dev"
           python .github/scripts/ci_check.py installed
 
