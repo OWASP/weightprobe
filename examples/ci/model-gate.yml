@@ -13,7 +13,7 @@
 #         `scan` (activation drift) and `spectral` (~15 min per 8B model).
 #
 # Third-party actions are pinned to commit SHAs, with the tag in a comment so
-# Dependabot or Renovate can propose updates. A tag can be moved; a SHA can't.
+# Dependabot or Renovate can propose updates. A tag can be moved, a SHA can't.
 name: model-gate
 
 on:
@@ -46,13 +46,13 @@ jobs:
       # The gate refuses anything older than 0.5.0. 0.4.0 is the first release
       # whose `sign` covers every weight format, and 0.5.0 the first whose
       # spectral and diff-base run without mlx.
-      # The [signing] extra brings `cryptography`, which verify-signed needs --
+      # The [signing] extra brings `cryptography`, which verify-signed needs:
       # without it the signature stage errors and the gate blocks everything.
       - name: Install weightprobe
         run: python -m pip install "weightprobe[signing]==0.5.0" "huggingface_hub>=0.24"
 
       # ci/model.env holds MODEL_REPO and MODEL_REVISION. Pin the revision to
-      # a commit SHA -- a branch name lets the artifact change under the pin.
+      # a commit SHA: a branch name lets the artifact change under the pin.
       - name: Fetch candidate model
         run: |
           set -a; . ci/model.env; set +a
@@ -78,7 +78,12 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     # scan loads the model and needs MLX, so this has to be Apple
     # Silicon. Standard hosted macOS runners don't have the memory for an 8B
-    # model in bf16 (~16 GB); use a larger or self-hosted Apple Silicon runner.
+    # model in bf16 (~16 GB). Use a larger or self-hosted Apple Silicon runner.
+    # spectral is calibrated on full-precision layouts and flags clean
+    # MLX-quantised models (a clean Llama-3.2-1B-Instruct-4bit scores 0.578
+    # against 0.40), so run this job on full-precision checkpoints until
+    # quantisation-aware spectral lands. Gate quantised models with the
+    # fast-tier job above.
     runs-on: macos-14
     timeout-minutes: 180
     steps:
