@@ -65,10 +65,13 @@ only at the top level of the model directory:
   `verify-signed` covers and which re-signing would change
 
 The same names further down, such as `sub/weightprobe-manifest.json`, are
-hashed like any other file. A file it cannot read, a dangling symlink, a
-symlink loop, a fifo or a directory with no files is an error, never a
-shorter list. A top-level `.cache/loader.py` is therefore outside
-`files-pin`: promote a model directory that has no `.cache` in it.
+hashed like any other file. A top-level `.cache/loader.py` is therefore
+outside `files-pin`: promote a model directory that has no `.cache` in it.
+
+For `files-pin`, a file it cannot read, a dangling symlink, a symlink
+loop, a fifo or a directory with no files is an error, never a shorter
+list. A `--files-pin` file that lists no files is an error too: the
+`files-pin` stage reports ERROR and the gate blocks.
 
 Then run the gate anywhere:
 
@@ -127,10 +130,13 @@ tier loads the model into memory. Run it on a schedule or at ingestion.
   the deep tier blocks it. Until quantisation-aware `spectral` lands, run the
   deep tier on full-precision checkpoints only, and gate quantised models
   with the fast tier.
-- **`spectral` can't see a rank-1 adapter.** A 21 KB adapter scores 0.220,
-  inside the clean band of 0.215–0.248, so no threshold separates it.
-  `payload-shape`, `verify` and `diff-base` still catch it. Don't run
-  `spectral` alone.
+- **`spectral` can't see a rank-1 adapter.** A model directory with a
+  21 KB rank-1 adapter beside its base weights scores 0.220, the base
+  model's own score, inside the clean band of 0.215–0.248, so no threshold
+  separates it. The adapter's N x 1 and 1 x N tensors are too small to
+  score and are skipped. `spectral` exits 2 only on a directory holding
+  nothing but the adapter. `payload-shape`, `verify` and `diff-base` still
+  catch it. Don't run `spectral` alone.
 - **`scan` detects drift, not backdoors.** A 4-bit re-quantisation scored
   against its bf16 original reads 1.000, the same as a real insertion. Pin the
   baseline in the format you deploy.

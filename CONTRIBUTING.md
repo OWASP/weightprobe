@@ -26,7 +26,7 @@ git clone https://github.com/OWASP/weightprobe.git
 cd weightprobe
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"            # core modes + pytest
-pip install -e ".[dev,signing]"    # + sign / verify-signed / aibom
+pip install -e ".[dev,signing]"    # + keygen / sign / verify-signed
 pip install -e ".[dev,full]"       # + scan / live-probe (MLX, Apple Silicon only)
 pytest
 ```

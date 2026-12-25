@@ -37,6 +37,14 @@ reason, and the CLI exits 1. Up to 0.5.0 such a tensor was counted as
 "skipped", so one NaN in each adapter matrix hid the adapter, and whether an
 Inf did so depended on the numpy version.
 
+When not one tensor could be scored (each of them undecodable, holding NaN
+or Inf, failing its SVD, not 2-D, with a dimension of 0 or 1, or all zeros,
+as in a directory holding nothing but a rank-1 adapter), the input as a
+whole could not be analysed: CouldNotRead, CLI exit 2. The error names up
+to 10 of those tensors with their file, dtype and reason, and counts the
+rest by reason. Beside other weights, a rank-1 adapter's N x 1 and 1 x N
+tensors are only skipped, and the other weights are scored.
+
 Aggregate fingerprint per directory: per-tensor metrics + a "suspicion score"
 (simple weighted aggregate of low-entropy, high-kurtosis tensors).
 
@@ -94,8 +102,11 @@ from weightprobe.tensors import (
 # previous shared 0.7.
 #
 # The remaining miss is NOT recoverable by any threshold: a rank-1, 21 KB
-# adapter scores 0.220, *inside* the clean band. Spectral fingerprinting is
-# blind to sufficiently low-rank payloads -- use payload-shape alongside it.
+# adapter whose tensors are N x 1 and 1 x N, too small to score, so they are
+# skipped. Its model directory scores 0.220, the base model's own score,
+# *inside* the clean band. (A directory holding nothing but that adapter has
+# no tensor to score and exits 2.) Spectral fingerprinting is blind to
+# sufficiently low-rank payloads: use payload-shape alongside it.
 # (A threshold of 0.25 also scores 20/21 on this corpus but sits 0.002 above
 # the highest clean score, which is overfitting to five samples.)
 DEFAULT_FLAG_THRESHOLD = 0.40
@@ -458,6 +469,86 @@ def _quantized_evidence(
     return verdict, evidence, cfg_error
 
 
+# How many tensors the "nothing spectral can analyse" error names.
+_MAX_NAMED_NOT_SCORED = 10
+# Longest tensor name, file name, shape or reason that error prints in full.
+# Names come from the file header, which can make one megabytes long.
+_MAX_NAME_CHARS = 200
+
+
+def _clip(text: str) -> str:
+    """`text` cut to `_MAX_NAME_CHARS` characters plus an ellipsis."""
+    if len(text) <= _MAX_NAME_CHARS:
+        return text
+    return text[:_MAX_NAME_CHARS] + "..."
+
+
+def _skip_reason(shape: list[int]) -> str:
+    """Why a decoded tensor was not scored, from its shape.
+
+    Mirrors the order of the checks in `_spectral_metrics_for_tensor`: not
+    2-D, then a dimension below 2, and otherwise the tensor is all zeros.
+    """
+    if len(shape) != 2:
+        return "not 2-D"
+    if min(shape) < _MIN_TENSOR_DIM_FOR_SVD:
+        return f"a dimension of {min(shape)} is too small to score"
+    return "all zeros"
+
+
+def _nothing_scored_message(
+    root: Path, n_total: int, n_files: int,
+    not_scored: list[tuple[int, dict]],
+) -> str:
+    """The error when not one tensor could be scored.
+
+    `not_scored` holds (kind, entry) per tensor, kind 0 for a tensor that
+    could not be analysed (undecodable dtype, NaN or Inf, no SVD) and 2 for
+    one decoded but not scorable. Each entry has file, name, dtype, shape
+    and reason. At most `_MAX_NAMED_NOT_SCORED` are named, each field cut
+    to `_MAX_NAME_CHARS`, and the rest are counted by reason. Tensors that
+    could not be analysed come first, then 2-D tensors too small to score,
+    then 1-D and all-zero tensors, so a model's norms cannot push the tensor
+    that matters out of the list. One line: with `--json` this message is
+    the error document's message.
+    """
+    def rank(item: tuple[int, dict]) -> int:
+        kind, e = item
+        if kind == 0:
+            return 0
+        return 1 if e["reason"].startswith("a dimension") else 2
+
+    if n_total == 0:
+        return (f"nothing spectral can analyse in {root}: the {n_files} "
+                ".safetensors file(s) hold no tensors")
+    ranked = [e for _, e in sorted(not_scored, key=rank)]
+    named = [
+        f"{_clip(str(e['name']))} in {_clip(str(e['file']))} "
+        f"({e['dtype']}, shape {_clip(str(e['shape']))}): "
+        f"{_clip(str(e['reason']))}"
+        for e in ranked[:_MAX_NAMED_NOT_SCORED]
+    ]
+    msg = (
+        f"nothing spectral can analyse in {root}: none of the {n_total} "
+        f"tensor(s) in {n_files} .safetensors file(s) could be scored"
+    )
+    if not named:
+        return msg
+    msg += ". Not scored: " + ". ".join(named)
+    rest = ranked[len(named):]
+    if rest:
+        by_reason: dict[str, int] = {}
+        for e in rest:
+            key = _clip(str(e["reason"]))
+            by_reason[key] = by_reason.get(key, 0) + 1
+        counts = ", ".join(
+            f"{reason}: {n}"
+            for reason, n in sorted(by_reason.items(), key=lambda kv: (-kv[1], kv[0]))
+        )
+        msg += f", and {len(rest)} more not listed ({counts})"
+    return msg
+
+
 def compute_spectral_fingerprint(model_dir: Path | str) -> SpectralFingerprint:
     """Compute the spectral fingerprint of every analyzable tensor in
     `model_dir`.
@@ -493,6 +584,8 @@ def compute_spectral_fingerprint(model_dir: Path | str) -> SpectralFingerprint:
 
     per_tensor: list[TensorSpectralMetrics] = []
     undecodable: list[dict] = []
+    # (kind, entry) for every tensor not scored, see _nothing_scored_message.
+    not_scored: list[tuple[int, dict]] = []
     n_skipped = 0
 
     for entry, header, data_start in opened:
@@ -506,6 +599,7 @@ def compute_spectral_fingerprint(model_dir: Path | str) -> SpectralFingerprint:
                     "file": entry.rel, "name": name, "dtype": exc.dtype,
                     "reason": f"dtype {exc.dtype} cannot be decoded",
                 })
+                not_scored.append((0, dict(undecodable[-1], shape=list(info["shape"]))))
                 continue
             try:
                 metrics = _spectral_metrics_for_tensor(name, t)
@@ -514,23 +608,25 @@ def compute_spectral_fingerprint(model_dir: Path | str) -> SpectralFingerprint:
                     "file": entry.rel, "name": name, "dtype": info["dtype"],
                     "reason": str(exc),
                 })
+                not_scored.append((0, dict(undecodable[-1], shape=list(info["shape"]))))
                 continue
             finally:
                 del t
             if metrics is None:
                 n_skipped += 1
+                # Kept only for the error below, when nothing is scored.
+                not_scored.append((2, {
+                    "file": entry.rel, "name": name, "dtype": info["dtype"],
+                    "shape": list(info["shape"]),
+                    "reason": _skip_reason(list(info["shape"])),
+                }))
             else:
                 per_tensor.append(metrics)
 
     if not per_tensor:
-        n_total = sum(len(h) for _, h, _ in opened)
-        detail = f"{n_total} tensor(s) in {len(opened)} .safetensors file(s)"
-        if undecodable:
-            detail += f", {len(undecodable)} could not be analysed"
-        raise CouldNotRead(
-            f"nothing spectral can analyse in {root}: {detail}, and no 2-D "
-            "tensor that could be scored"
-        )
+        raise CouldNotRead(_nothing_scored_message(
+            root, sum(len(h) for _, h, _ in opened), len(opened), not_scored,
+        ))
 
     aggregate_suspicion = max(t.suspicion_score for t in per_tensor)
     n_high = sum(1 for t in per_tensor if t.suspicion_score >= 0.7)

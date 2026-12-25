@@ -18,7 +18,7 @@ It also signs model directories with OpenSSF-style ed25519 manifests and emits O
 
 ## Status
 
-The latest release is **0.5.0** (2026-12-24), the first from the OWASP repository. Releases are published to [PyPI](https://pypi.org/project/weightprobe/) by this repository's release workflow, and archived on Zenodo. The project is an OWASP Incubator project: see [owasp.org/projects/weightprobe](https://owasp.org/projects/weightprobe).
+The latest release is **0.5.0** (2026-12-24), the first from the OWASP repository. Releases are published to [PyPI](https://pypi.org/project/weightprobe/) by this repository's release workflow. Releases will be archived on Zenodo. The project is an OWASP Incubator project: see [owasp.org/projects/weightprobe](https://owasp.org/projects/weightprobe).
 
 ## What's changed since 0.3
 
@@ -26,7 +26,7 @@ The latest release is **0.5.0** (2026-12-24), the first from the OWASP repositor
 
 - weightprobe moved to [OWASP/weightprobe](https://github.com/OWASP/weightprobe). The old repository, bdas-sec/weightprobe, is archived.
 - `spectral` and `diff-base` no longer need mlx. Both used it only to read tensor values, so they crashed on Linux and Windows. They now read values with numpy on every platform. Scores are unchanged: values are bit-identical to the old mlx path on the 21 calibration adapters and the Llama-3.2-3B base model.
-- Tensors in a dtype numpy cannot decode (FP8, such as `F8_E4M3`) are reported as *could not analyse*, and the check exits 1 rather than passing a model it could not read.
+- Tensors in a dtype numpy cannot decode (FP8, such as `F8_E4M3`) are reported as *could not analyse* rather than passing a model weightprobe could not read. `diff-base` then exits 1, also when no tensor could be compared. `spectral` exits 1 when another tensor could be scored, and 2 when none could, and its exit-2 error names the tensors it could not score, with their file, dtype and reason.
 - **One exit-code contract for every mode.** `2` now means the check could not complete (bad usage, unreadable or malformed input, a missing extra, an internal error), so `1` means a completed check found something (or `sign` refused to sign). Errors print one line, not a traceback. See [Exit codes](https://github.com/OWASP/weightprobe/blob/main/README.md#exit-codes).
 - **Fail-closed fixes from a pre-release QA sweep.** Input a mode could not read, parse or list is no longer reported as clean, in every mode. `hash` and `verify` now see weight files in subdirectories and with uppercase names, `diff-base` reports any change to a tensor's values, `pickle-deep` scans protocol 0 and 1 pickles, and `sign` refuses directories it cannot pin completely.
 - **Action required** for some users: re-pin some `hash` digests, re-sign some directories, read exit code `2` as "error", and expect `diff-base` to report value changes it used to pass. PyYAML is a new dependency. The [CHANGELOG](https://github.com/OWASP/weightprobe/blob/main/CHANGELOG.md) lists who is affected.
@@ -95,9 +95,9 @@ Where a mode's codes need reading closely:
 - `keygen` exits `0` when it wrote both keys and `2` when a key file already exists (pass `--force` to replace it), when `--priv` and `--pub` name the same file, or without the `signing` extra.
 - `sign` exits `0` when it signed (it may print warnings), `1` when it refuses (see [Sign a model directory](https://github.com/OWASP/weightprobe/blob/main/README.md#sign-a-model-directory-and-emit-an-ai-bom)), and `2` when it could not complete.
 - `verify-signed` exits `1` (`INVALID`) for a missing or malformed manifest or signature and for a directory it could not fully list, and `2` for a missing model directory, a manifest or signature it cannot read, or an unusable `--pubkey`.
-- `aibom` exits `0` when it wrote the BOM, also when a `spectral` or `payload-shape` sub-scan failed (that is a stderr warning and a BOM property), and `2` for a directory with no files or one it cannot list.
+- `aibom` exits `0` when it wrote the BOM, also when a `spectral` or `payload-shape` sub-scan failed (that is a stderr warning and a BOM property), and `2` for a directory with no files or one it cannot list. The BOM records `weightprobe.spectral_undecodable_count` only when another tensor could be scored. When no tensor could be scored, the `spectral` sub-scan fails and the BOM carries `weightprobe.spectral_error` instead.
 - `rev-trigger` exits `0` when it **found** a trigger in the adapter's metadata and `1` when it did not, the reverse of the other modes (see [Known limits](https://github.com/OWASP/weightprobe/blob/main/README.md#known-limits)). It exits `2` when the directory cannot be listed.
-- `spectral` and `diff-base` exit `1` when any tensor could not be decoded, even if every other tensor is clean.
+- `spectral` and `diff-base` exit `1` when any tensor could not be decoded, even if every other tensor is clean. `spectral` exits `2` when not one tensor could be scored, because each is undecodable, holds NaN or Inf, fails its SVD, is not 2-D, has a dimension of 0 or 1, or is all zeros, as in a directory holding nothing but a rank-1 adapter. The error names up to 10 such tensors with their file, dtype and reason, and counts the rest by reason. In a model directory a rank-1 adapter's tensors are skipped and the base weights are scored, so `spectral` exits `0` there.
 
 ### Architectural-backdoor class (hash / verify)
 
@@ -131,7 +131,7 @@ $ echo $?
 1
 ```
 
-Severity classes: HIGH is executable or script extensions (`*.py`, `*.sh`, `*.bat`, `*.exe`, `*.dll`, `*.so`, `*.rs` and others). MEDIUM is build and dependency manifests (`requirements*.txt`, `Pipfile` and others). LOW is unrecognised but non-executable files. The default severity floor is HIGH.
+Severity classes: HIGH is executable or script extensions (`*.py`, `*.sh`, `*.bat`, `*.exe`, `*.dll`, `*.so`, `*.rs` and others), archives and installers (`*.zip`, `*.xz`, `*.bz2`, `*.whl`, `*.pyz` and others), launchers (`*.command`, `*.hta`, `*.lnk`, `*.psd1` and others), `*.wasm`, notebooks (`*.ipynb`) and source code (`*.go`, `*.java`, `*.tsx` and others), and any file with an executable mode bit or executable magic. MEDIUM is pickle containers (`*.pt`, `*.pth`, `*.pkl`, `*.pickle`, `*.ckpt`, `*.joblib`), whose loader runs code, so inspect them with `pickle-deep`, and build and dependency manifests (`requirements*.txt`, `Pipfile`, `*.yaml` and others). The conventional pickle names `pytorch_model*.bin` and `adapter_model.bin` are allowed. LOW is unrecognised but non-executable files. The default severity floor is HIGH.
 
 ## Install
 
@@ -254,7 +254,7 @@ weightprobe-spectral-v1 known-good
   flag threshold:          0.40
 ```
 
-`spectral` and `payload-shape` list the tensors at or above the threshold in force. `spectral` is calibrated on full-precision layouts: on an MLX-quantised model it prints a `NOTE` line on stderr and sets `quantized_layout` in `--json`, but exempts nothing, so a clean 4-bit model can fail (see [Known limits](https://github.com/OWASP/weightprobe/blob/main/README.md#known-limits)). A tensor holding NaN or Inf is listed as *could not analyse* and makes `spectral` exit `1` (or `2` when nothing else in the directory could be analysed). All three tensor modes read every `.safetensors` file at any depth, and exit `2` for a directory with no tensors or a malformed file.
+`spectral` and `payload-shape` list the tensors at or above the threshold in force. `spectral` is calibrated on full-precision layouts: on an MLX-quantised model it prints a `NOTE` line on stderr and sets `quantized_layout` in `--json`, but exempts nothing, so a clean 4-bit model can fail (see [Known limits](https://github.com/OWASP/weightprobe/blob/main/README.md#known-limits)). A tensor holding NaN or Inf, or in a dtype numpy cannot decode, is listed as *could not analyse* and makes `spectral` exit `1`. When no tensor in the directory can be scored, `spectral` exits `2`, and the error names the tensors with their file, dtype and reason. A directory holding nothing but a rank-1 adapter is one: its N x 1 and 1 x N tensors are too small to score. Beside base weights those tensors are skipped, so a model directory carrying the rank-1 adapter of the calibration corpus scores 0.220, the base model's own score, inside the clean band, and passes. All three tensor modes read every `.safetensors` file at any depth, and exit `2` for a directory with no tensors or a malformed file.
 
 ### Scan an MCP server
 
@@ -331,6 +331,8 @@ weightprobe scan /path/to/candidate --baseline /path/to/pinned-baseline --thresh
 
 `scan` measures drift from the pinned baseline, so pin the baseline in the format you deploy: a 4-bit re-quantisation scanned against its bf16 original scores as high as a real insertion. `scan` exits `2` rather than score the bare model when a directory holds an adapter file it cannot apply (no adapter meta, an unusable one, a `target_layer` outside the model, or more than one adapter file). `live-probe score` flags a prompt whose largest per-layer z-score reaches `--threshold` (default 5), a value chosen so a clean model cannot reach it on its own probe prompts, not calibrated on attacks. It refuses a model directory that holds an adapter file and a baseline built from another architecture. Both read only the top level of a model directory, and exit `2` for a fifo, socket or device there, because the model loader would block on it.
 
+Adapter files are recognised by name only, matched without regard to case. `scan` applies `adapter.safetensors` or `adapter_model.safetensors` beside a meta file (`safety_circuit_meta.json`, `adapter_meta.json` or `meta.json`), and refuses `adapters.safetensors` and `adapter_model.bin`, which it cannot apply. `live-probe` refuses all four. A `.safetensors` file under any other name is neither applied nor refused, and what happens to it is up to mlx_lm's loader, which reads every top-level file matching `model*.safetensors` (a case-sensitive match, checked on mlx_lm 0.32.2). A file under such a name, such as `model-adapter.safetensors`, is merged into the model's weights: a tensor the model has takes its value from whichever file holding it the loader reads last, in an order it does not sort, and a tensor name the model does not have makes the load fail with exit `2`. A file under a name that does not match, such as `my_adapter.safetensors`, is not loaded, and `scan` and `live-probe` score the model without it. `hash`, `verify` and `diff-base` cover both kinds.
+
 ## Evidence
 
 - [Detection gauntlet matrix](https://github.com/OWASP/weightprobe/blob/main/data/gauntlet_matrix_v0.3.md), generated from the corpus by `tests/corpus/v0.3/generate_gauntlet_matrix.py`: TP 10/10, FP 0/8 across the MCP and pickle corpora. `deser-scan` flags 7/7 malicious corpus samples HIGH and 0/4 benign.
@@ -355,6 +357,7 @@ These are known and deliberately not fixed in 0.5.0. Each can make a clean model
 - **The signing manifest does not record whether an entry is a symlink.** It pins each entry's name, size and SHA-256 only. Replacing a pinned file with a symlink to a file of identical content, inside or outside the model directory, still verifies `VALID`. Any change to the content behind the link is a `hash_mismatch`. *Roadmap: record the entry type in a new manifest version, which needs re-signing.*
 - **`rev-trigger`'s exit code is inverted.** It exits `0` when it found a trigger and `1` when it did not, the reverse of every other mode. Exit `1` means "no trigger in the top-level metadata files that could be read": a metadata file it could not read is listed (`unreadable_metadata` in `--json`, `could not read` lines in text) but does not change the code, so check that list. *Roadmap: a consistent exit-code rule for `rev-trigger`, as a breaking change.*
 - **The safetensors validator is more permissive than the reference loader.** weightprobe checks that each tensor's `data_offsets` match its shape and dtype, lie inside the file and do not overlap, but it accepts gaps between tensors, bytes after the last tensor and a tensor name repeated in the header (the last entry wins), all of which the `safetensors` library rejects. Bytes hidden that way are outside the structural hash and `diff-base`. `hash` reports offset inconsistencies as a warning and still exits `0`. `files-pin` and `sign` hash whole files, so they still catch a change. *Roadmap: a strict mode that rejects every file the reference loader rejects.*
+- **`mcp`'s JS/TS analysis misses a destructured or named import.** It is regex-based and flags `child_process.exec(...)` as a MEDIUM `mcp.D.js.subprocess` finding, but `const {exec} = require('child_process'); exec(...)` gives no such finding, only the LOW `mcp.D.js.precision_caveat`. A plain named import, `import { exec } from 'child_process'; exec(...)`, is missed the same way, and so is an alias, as in `const proc = require('child_process'); proc.exec(...)` or `import { exec as run } from 'child_process'`. Review JS/TS implementation files by hand. *Roadmap: resolve destructured requires, named imports and aliases in the JS analyser.*
 - **`pickle-deep` scans concatenated pickles only up to the first `STOP`,** as in the legacy non-zip `torch.save` format, and extracts 7z archives to a temporary directory before its size cap applies, so a 7z bomb is bounded by free disk space. *Roadmap: scan every stream in a multi-pickle file, and bound 7z extraction.*
 
 The module docstrings list each mode's other blind spots.
@@ -365,6 +368,7 @@ The module docstrings list each mode's other blind spots.
 
 - A PyTorch backend for `scan` and `live-probe`, so they run off Apple Silicon. The `scan` threshold will be re-calibrated on that path before it ships.
 - A consistent exit-code rule for `rev-trigger`.
+- Resolve destructured requires, named imports and aliases in the JS analyser of `mcp` sub-check D.
 - From the H5\* report: cryptographic verification of OpenSSF sigstore bundles in `mcp` sub-check B (currently presence-only), an AST-based JS/TS analyzer for `mcp` sub-check D (currently regex-only, with an explicit precision-caveat finding), byte-pattern signatures for known evasion idioms (bytes-indirection module-name assembly), and recursive detection of nested pickles in BINBYTES blobs (with an FP-rate evaluation against a real-model corpus).
 - Further out: data-flow analysis for `mcp` sub-check D (to close the `importlib` plus bytes-indirection gap), loader-integration hooks for deferred-execution pickle attacks, a `wheel-verify` mode (Python wheel integrity against PyPI sigstore, for the LiteLLM supply-chain class) and an `agent-skill` mode (HF and ClawHub agent skill scanning).
 
@@ -387,7 +391,7 @@ See [CONTRIBUTING.md](https://github.com/OWASP/weightprobe/blob/main/CONTRIBUTIN
 
 ## Citing weightprobe
 
-weightprobe will be archived on Zenodo from release 0.5.0, and the DOI will be listed here. Until then, cite the repository:
+Releases will be archived on Zenodo, and the DOI will be listed here. Until then, cite the repository:
 
 ```
 B. Das, "OWASP weightprobe: ingest-time supply-chain defence for AI artifacts",

@@ -33,7 +33,17 @@ What it does not do, and refuses instead of guessing:
 - It does not apply a separate adapter file. mlx_lm.load ignores one, so a
   model directory holding adapter.safetensors (or another adapter file)
   would be scored as the bare model. That is an error (exit 2) naming the
-  file. `weightprobe scan` applies such adapters.
+  file. `weightprobe scan` applies such adapters. Adapter files are
+  recognised by name only, matched without regard to case: the names refused
+  are `adapter.safetensors`, `adapter_model.safetensors`,
+  `adapters.safetensors` and `adapter_model.bin`
+  (`adapter_inject.ADAPTER_LIKE_FILENAMES`). A `.safetensors` file under any
+  other name is not refused, and the model is loaded as scan loads it: a
+  name matching `model*.safetensors` (case-sensitive), such as
+  `model-adapter.safetensors`, is merged into the weights mlx_lm loads, or
+  fails the load (exit 2) when it holds a tensor the model does not have,
+  and any other name, such as `my_adapter.safetensors`, is not loaded (see
+  `weightprobe.scan`). `hash`, `verify` and `diff-base` cover both kinds.
 - A baseline describes one architecture. Scoring a model whose layer count
   or hidden size differs from the baseline is an error naming both numbers.
 - A baseline file that is not a complete, well-formed weightprobe baseline

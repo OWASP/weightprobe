@@ -17,6 +17,7 @@ The contract tested here:
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -44,8 +45,64 @@ pytestmark = [
 
 _IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
+_EXEC_PROBE_MARKER = "weightprobe-exec-probe-ok"
+
+
+def _exec_blocked_reason(directory: Path) -> str | None:
+    """None when a file in `directory` can be executed, else why not.
+
+    The stubs these tests run are written under pytest's temp directory. On
+    a file system mounted noexec (common in hardened containers) executing
+    them fails, so the tests would fail for a reason that has nothing to do
+    with the gate. Only a permission error from the exec itself (EACCES or
+    EPERM, the error a noexec mount gives) is the outcome being probed and
+    turns into a skip reason. Any other OSError (a missing file, EAGAIN,
+    ETXTBSY, ENOMEM, an exec format error), a probe that ran but did not
+    print its marker, and any other error, is raised, so it fails the run
+    instead of skipping every stub test.
+    """
+    probe = directory / "exec-probe"
+    probe.write_text(f"#!/bin/sh\necho {_EXEC_PROBE_MARKER}\n", encoding="utf-8")
+    probe.chmod(0o755)
+    try:
+        r = subprocess.run([str(probe)], capture_output=True, text=True, timeout=30)
+    except OSError as exc:
+        if not (isinstance(exc, PermissionError)
+                or exc.errno in (errno.EACCES, errno.EPERM)):
+            raise
+        return (f"cannot execute files in pytest's temp directory {directory} "
+                f"(mounted noexec?), and these tests run stub executables "
+                f"written there: {exc}")
+    if r.returncode != 0 or r.stdout.strip() != _EXEC_PROBE_MARKER:
+        raise AssertionError(
+            f"exec probe {probe} ran but failed: exit {r.returncode}, "
+            f"stdout {r.stdout!r}, stderr {r.stderr!r}")
+    return None
+
+
+@pytest.fixture(scope="session")
+def _tmp_exec_blocked(tmp_path_factory) -> str | None:
+    """Checked once per session, on the file system tmp_path lives on."""
+    return _exec_blocked_reason(tmp_path_factory.mktemp("exec-probe"))
+
+
+# Set for each test from the session check, read by _write_exe.
+_EXEC_BLOCKED: str | None = None
+
+
+@pytest.fixture(autouse=True)
+def _exec_guard(_tmp_exec_blocked):
+    global _EXEC_BLOCKED
+    _EXEC_BLOCKED = _tmp_exec_blocked
+    yield
+    _EXEC_BLOCKED = None
+
 
 def _write_exe(path: Path, text: str) -> Path:
+    # Every stub goes through here: a test that executes one is skipped,
+    # with the reason, when tmp_path cannot execute files.
+    if _EXEC_BLOCKED is not None:
+        pytest.skip(_EXEC_BLOCKED)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     path.chmod(0o755)
@@ -615,3 +672,57 @@ def test_real_cli_pass_then_nested_manifest_blocks(tmp_path):
     assert rep["stages"]["files-pin"] == "FAIL"
     assert "sub/weightprobe-manifest.json" in (tmp_path / "o2" / "files-pin.log").read_text(
         encoding="utf-8")
+
+
+# ---- the noexec check that skips the stub tests ---------------------------------
+
+def test_exec_probe_passes_where_files_execute(tmp_path, _tmp_exec_blocked):
+    """Positive control: the probe does not report a directory that executes."""
+    if _tmp_exec_blocked is not None:
+        pytest.skip(_tmp_exec_blocked)
+    assert _exec_blocked_reason(tmp_path) is None
+
+
+@pytest.mark.parametrize("exc", [
+    PermissionError(errno.EACCES, "Permission denied"),
+    PermissionError(errno.EPERM, "Operation not permitted"),
+    OSError(errno.EACCES, "Permission denied"),
+], ids=["PermissionError-EACCES", "PermissionError-EPERM", "OSError-EACCES"])
+def test_exec_probe_reports_a_permission_error(tmp_path, monkeypatch, exc):
+    def blocked(*a, **k):
+        raise exc
+    monkeypatch.setattr(subprocess, "run", blocked)
+    reason = _exec_blocked_reason(tmp_path)
+    assert reason is not None and "mounted noexec?" in reason and str(tmp_path) in reason
+
+
+@pytest.mark.parametrize("exc", [
+    OSError(errno.ENOEXEC, "Exec format error"),
+    FileNotFoundError(errno.ENOENT, "No such file or directory"),
+    BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable"),
+    OSError(errno.ETXTBSY, "Text file busy"),
+    OSError(errno.ENOMEM, "Cannot allocate memory"),
+], ids=["ENOEXEC", "ENOENT", "EAGAIN", "ETXTBSY", "ENOMEM"])
+def test_exec_probe_raises_other_os_errors(tmp_path, monkeypatch, exc):
+    """Not a noexec mount: raised, never a skip of every stub test."""
+    def broken(*a, **k):
+        raise exc
+    monkeypatch.setattr(subprocess, "run", broken)
+    with pytest.raises(type(exc)) as info:
+        _exec_blocked_reason(tmp_path)
+    assert info.value.errno == exc.errno
+
+
+def test_exec_probe_does_not_swallow_other_errors(tmp_path, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("not an exec failure")
+    monkeypatch.setattr(subprocess, "run", broken)
+    with pytest.raises(RuntimeError, match="not an exec failure"):
+        _exec_blocked_reason(tmp_path)
+
+
+def test_exec_probe_raises_when_the_probe_runs_but_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 1, stdout="", stderr="boom"))
+    with pytest.raises(AssertionError, match="ran but failed"):
+        _exec_blocked_reason(tmp_path)

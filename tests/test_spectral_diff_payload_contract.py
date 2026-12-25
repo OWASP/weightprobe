@@ -215,6 +215,145 @@ def test_spectral_only_1d_tensors_is_an_error(tmp_path, capsys):
     rc, out, err = _run(capsys, ["spectral", str(a)])
     assert rc == 2, (out, err)
     _one_line_error(err)
+    assert "model.norm.weight in model.safetensors (F32, shape [64])" in err
+    assert "not 2-D" in err
+
+
+# When nothing could be scored, the error names up to 10 tensors that were
+# not scored, with their file, dtype and reason, and counts the rest by
+# reason. The exit stays 2: the input as a whole could not be analysed.
+
+def test_spectral_fp8_only_names_the_tensor_and_dtype(tmp_path, capsys):
+    a = tmp_path / "a"
+    _write(a / "model.safetensors", {"model.w": ("F8_E4M3", (16, 16), bytes(256))})
+    rc, out, err = _run(capsys, ["spectral", str(a)])
+    assert rc == 2, (out, err)
+    _one_line_error(err)
+    assert ("model.w in model.safetensors (F8_E4M3, shape [16, 16]): "
+            "dtype F8_E4M3 cannot be decoded") in err
+    # --json: the error document keeps its shape, the list is in the message.
+    rc, out, err = _run(capsys, ["spectral", str(a), "--json"])
+    assert rc == 2
+    doc = json.loads(out)
+    assert set(doc) == {"error", "exit_code"} and doc["exit_code"] == 2
+    assert "model.w in model.safetensors (F8_E4M3" in doc["error"]["message"]
+
+
+def test_spectral_rank1_adapter_names_the_tensors(tmp_path, capsys):
+    """A directory holding nothing but a rank-1 adapter (N x 1 and 1 x N)
+    has nothing spectral can score."""
+    a = tmp_path / "a"
+    rng = np.random.default_rng(3)
+    _write(a / "sub" / "adapter.safetensors", {
+        "W_dec.weight": rng.standard_normal((64, 1)).astype(np.float32),
+        "W_enc.weight": rng.standard_normal((1, 64)).astype(np.float32),
+    })
+    rc, out, err = _run(capsys, ["spectral", str(a)])
+    assert rc == 2, (out, err)
+    _one_line_error(err)
+    rel = os.path.join("sub", "adapter.safetensors")
+    for name, shape in (("W_dec.weight", "[64, 1]"), ("W_enc.weight", "[1, 64]")):
+        assert (f"{name} in {rel} (F32, shape {shape}): a dimension of 1 "
+                "is too small to score") in err
+
+
+def test_spectral_nan_only_names_the_reason(tmp_path, capsys):
+    a = tmp_path / "a"
+    w = np.ones((8, 8), np.float32)
+    w[2, 3] = np.nan
+    _write(a / "model.safetensors", {"w": w})
+    rc, out, err = _run(capsys, ["spectral", str(a)])
+    assert rc == 2, (out, err)
+    _one_line_error(err)
+    assert "w in model.safetensors (F32, shape [8, 8]): holds NaN or Inf" in err
+
+
+def test_spectral_nothing_scored_list_is_capped_and_ranked(tmp_path, capsys):
+    """At most 10 names, the rest counted. Tensors that could not be analysed
+    come before 1-D tensors, so a model's norms cannot hide the FP8 weight."""
+    a = tmp_path / "a"
+    tensors: dict = {f"norm{i:02d}": np.ones(8, np.float32) for i in range(14)}
+    tensors["zz.fp8"] = ("F8_E4M3", (4, 4), bytes(16))
+    _write(a / "model.safetensors", tensors)
+    rc, out, err = _run(capsys, ["spectral", str(a)])
+    assert rc == 2, (out, err)
+    _one_line_error(err)
+    assert "zz.fp8 in model.safetensors (F8_E4M3" in err
+    assert err.count(" in model.safetensors (") == 10
+    assert "and 5 more not listed" in err
+    assert "none of the 15 tensor(s) in 1 .safetensors file(s)" in err
+
+
+def test_spectral_rank1_adapter_beside_scorable_weights_is_skipped(tmp_path, capsys):
+    """Beside a tensor spectral can score, the rank-1 adapter's tensors are
+    only skipped: the directory is scored on the other tensor and exits 0.
+    This is why the rank-1 adapter is a miss in a model directory."""
+    a = tmp_path / "a"
+    rng = np.random.default_rng(5)
+    _write(a / "model.safetensors", {
+        "model.layers.0.mlp.down_proj.weight":
+            rng.standard_normal((128, 96)).astype(np.float32),
+    })
+    _write(a / "adapter.safetensors", {
+        "W_dec.weight": rng.standard_normal((64, 1)).astype(np.float32),
+        "W_enc.weight": rng.standard_normal((1, 64)).astype(np.float32),
+    })
+    rc, out, err = _run(capsys, ["spectral", str(a), "--json"])
+    assert rc == 0, (out, err)
+    doc = json.loads(out)
+    assert doc["n_tensors_analyzed"] == 1
+    assert doc["n_tensors_skipped"] == 2
+
+
+def test_spectral_nothing_scored_counts_the_rest_by_reason(tmp_path, capsys):
+    """The tensors past the first 10 are counted by reason, so a reason that
+    did not make the list is still visible. One line, exit 2, and the
+    --json error document keeps its shape."""
+    a = tmp_path / "a"
+    tensors: dict = {f"col{i:02d}": np.ones((8, 1), np.float32) for i in range(12)}
+    tensors.update({f"norm{i}": np.ones(8, np.float32) for i in range(3)})
+    tensors.update({f"zero{i}": np.zeros((4, 4), np.float32) for i in range(2)})
+    _write(a / "model.safetensors", tensors)
+    rc, out, err = _run(capsys, ["spectral", str(a)])
+    assert rc == 2, (out, err)
+    _one_line_error(err)
+    assert err.count(" in model.safetensors (") == 10
+    assert ("and 7 more not listed (not 2-D: 3, a dimension of 1 is too small "
+            "to score: 2, all zeros: 2)") in err
+    rc, out, err = _run(capsys, ["spectral", str(a), "--json"])
+    assert rc == 2
+    doc = json.loads(out)
+    assert set(doc) == {"error", "exit_code"} and doc["exit_code"] == 2
+    assert set(doc["error"]) == {"type", "message"}
+    assert "all zeros: 2)" in doc["error"]["message"]
+
+
+def test_spectral_nothing_scored_clips_long_names(tmp_path, capsys):
+    """A tensor name or file path from the input is cut to 200 characters
+    plus an ellipsis, so a megabyte name cannot make a megabyte error."""
+    deep = tmp_path / "a"
+    for i in range(5):
+        deep = deep / (f"d{i}" + "p" * 58)
+    long_names = {f"t{i}" + "x" * 100_000: np.ones(4, np.float32) for i in range(3)}
+    _write(deep / "model.safetensors", long_names)
+    rc, out, err = _run(capsys, ["spectral", str(tmp_path / "a")])
+    assert rc == 2, (out, err)
+    _one_line_error(err)
+    assert len(err) < 3000, len(err)
+    assert "t0" + "x" * 198 + "... in " in err
+    rel = os.path.relpath(deep / "model.safetensors", tmp_path / "a")
+    assert len(rel) > 200
+    assert rel[:200] + "... (F32, shape [4]): not 2-D" in err
+
+
+def test_spectral_nothing_scored_with_no_tensors_says_so(tmp_path, capsys):
+    a = tmp_path / "a"
+    _write(a / "model.safetensors", {})
+    rc, out, err = _run(capsys, ["spectral", str(a)])
+    assert rc == 2, (out, err)
+    _one_line_error(err)
+    assert "the 1 .safetensors file(s) hold no tensors" in err
+    assert "none of the 0" not in err
 
 
 @pytest.mark.skipif(_IS_ROOT or os.name != "posix", reason="needs POSIX permissions as non-root")

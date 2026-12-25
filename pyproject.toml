@@ -62,7 +62,8 @@ dev = ["pytest>=8.0"]
 # MLX-backed runtime modes — scan (adapter-aware activation probe),
 # live-probe (per-prompt z-score classifier). Mac / Apple-Silicon only.
 runtime = ["mlx>=0.20", "mlx-lm>=0.19"]
-# OpenSSF Model-Signing-style ed25519 signing + AIBOM emission.
+# OpenSSF Model-Signing-style ed25519 signing: keygen, sign, verify-signed.
+# aibom needs no extra and runs on the base install.
 signing = ["cryptography>=42.0"]
 # Convenience: everything.
 full = [

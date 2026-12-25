@@ -30,6 +30,21 @@ An adapter file scan cannot apply is an error, never a score of the bare
 model: an adapter with no meta file, a meta that cannot be read, a
 `target_layer` outside the model, a second adapter file, or an adapter
 entry that is not a regular file (see `adapter_inject.resolve_adapter`).
+
+Adapter files are recognised by name only, matched without regard to case
+(`adapter_inject.ADAPTER_FILENAMES` and `ADAPTER_LIKE_FILENAMES`): scan
+applies `adapter.safetensors` or `adapter_model.safetensors`, and refuses
+`adapters.safetensors` and `adapter_model.bin`, which it cannot apply. A
+`.safetensors` file under any other name is neither applied nor refused,
+and what happens to it is up to mlx_lm's loader (`mlx_lm.utils.load_model`,
+checked on mlx_lm 0.32.2), which reads every top-level file matching
+`model*.safetensors`, case-sensitively. A file under such a name, such as
+`model-adapter.safetensors`, is merged into the scored model's weights: a
+tensor the model has takes its value from whichever file holding it the
+loader reads last, in an unsorted order, and a tensor name the model does
+not have makes the load fail (exit 2). A file under a name that does not
+match, such as `my_adapter.safetensors`, is not loaded, and scan scores the
+model without it. `hash`, `verify` and `diff-base` cover both kinds.
 Only the top level of a model directory is listed, as the loader reads
 nothing below it, and a fifo, socket or device there is refused before
 the loader can block on it.

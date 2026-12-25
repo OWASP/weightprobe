@@ -53,8 +53,19 @@ README.
 - **Expect new findings on input earlier versions passed:** archives with no
   pickle stream, protocol 0 and 1 pickles that import something, MCP
   manifests with no server, `.git` hooks and command-bearing `.git/config`
-  keys in a model directory, and dot-files. Re-run `pickle-deep` over
-  archives cleared by an earlier version.
+  keys in a model directory, dot-files, `inventory` HIGH findings for more
+  archive and installer formats (`.xz`, `.whl` and others), launchers,
+  notebooks (`.ipynb`), `.wasm`, Java `.class` files and source code such
+  as `.go`, and `inventory` MEDIUM findings for pickle containers such as
+  `.pt` and `.pkl`. Re-run `pickle-deep` over archives cleared by an
+  earlier version.
+- **`spectral` exits 2 on a directory with no tensor it can score,** such as
+  an FP8-only model or a directory holding nothing but the rank-1 adapter of
+  the calibration corpus, where 0.4.3 analysed no tensor and exited 0. A
+  gate that reads 2 as an error blocks it. A model directory with that
+  adapter beside its base weights still exits 0: the adapter's N x 1 and
+  1 x N tensors are skipped, and the directory scores 0.220, the base
+  model's own score.
 
 ### Security
 
@@ -163,6 +174,16 @@ it names, and each fix was reviewed independently before it was committed.
   and a `.git/config` that sets a command-bearing key (`core.fsmonitor`,
   `core.hooksPath`, filters, credential helpers and others) are HIGH. A
   directory it cannot list, or one with nothing to classify, exits `2`.
+- **`inventory` rated more executable formats LOW.** Archives and
+  installers (`.xz`, `.bz2`, `.zst`, `.whl`, `.pyz`, `.egg`, `.cab`),
+  launchers (`.command`, `.app`, `.hta`, `.lnk`, `.url`, `.reg`, `.psd1` and
+  others), `.wasm`, notebooks (`.ipynb`), compiled Java classes (`.class`)
+  and source code (`.go`, `.java`, `.kt`, `.swift`, `.cs`, `.tsx`, `.jsx`)
+  are now HIGH. Pickle
+  containers (`.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`, `.joblib`) are now
+  MEDIUM, with a pointer to `pickle-deep`, where they were LOW. The
+  conventional names `pytorch_model*.bin` and `adapter_model.bin` stay
+  allowed.
 - **`diff-base` passed small value edits.** A tensor whose cosine distance
   stayed under `--cosine-threshold` (default `1e-4`) was not counted as
   modified, so one changed value, a tensor scaled by a constant, or a
@@ -406,10 +427,26 @@ it names, and each fix was reviewed independently before it was committed.
 
 - **New: undecodable tensors fail closed.** A tensor in a dtype numpy cannot
   decode (`F8_E4M3`, `F8_E5M2`) is listed under `tensors_undecodable`, never
-  counted as clean, and makes `spectral` and `diff-base` exit 1 with a
-  *could not analyse* line. A dtype the safetensors format does not define
-  is rejected for the whole file, because its offsets cannot be validated.
-  The AIBOM records `weightprobe.spectral_undecodable_count` when non-zero.
+  counted as clean, and gives a *could not analyse* line. `diff-base` exits
+  1, also when no tensor at all could be compared, as with an FP8-only
+  target and an FP8-only baseline. `spectral` exits 1 when another tensor
+  could be scored. When nothing could, `spectral` exits 2, and its error
+  names up to 10 of the tensors it could not score with their file, dtype
+  and reason (undecodable dtype, NaN or Inf, an SVD that failed, not 2-D, a
+  dimension of 0 or 1, or all zeros), and counts the rest by reason. A dtype
+  the safetensors format does not define is rejected for the whole file,
+  because its offsets cannot be validated. The AIBOM records
+  `weightprobe.spectral_undecodable_count` when non-zero and another tensor
+  could be scored. Otherwise the `spectral` sub-scan fails and the BOM
+  carries `weightprobe.spectral_error`.
+- **The rank-1 adapter is still a `spectral` miss in a model directory.**
+  The rank-1, 21 KB adapter of the calibration corpus, documented since
+  0.3.0 as a miss scoring 0.220, has only N x 1 and 1 x N tensors, which
+  `spectral` skips as too small to score. Beside its base weights the
+  directory scores 0.220, the base model's own score, inside the clean band,
+  and `spectral` exits 0. Only a directory holding nothing but the adapter
+  exits 2, naming those tensors, where 0.4.3 analysed no tensor and exited
+  0. `payload-shape`, `verify` and `diff-base` catch the adapter.
 - `diff-base` now reads each tensor pair on its own instead of reloading the
   whole baseline shard for every tensor. No performance claim is made: peak
   RSS on repeated identical runs varied from 7.1 to 10.3 GB, too noisy to
