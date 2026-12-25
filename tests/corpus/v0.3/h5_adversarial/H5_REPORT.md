@@ -87,7 +87,8 @@ cd weightprobe   # the repository root
 # Regenerate the H5 pickle sample (deterministic).
 .venv/bin/python tests/corpus/v0.3/h5_adversarial/pickle_evasion/generate_evade_pickle.py
 
-# Run weightprobe against the H5 samples — expect CLEAN-at-floor on both.
+# Run weightprobe against the H5 samples. Both exit 0: mcp prints CLEAN-at-floor
+# (one MEDIUM finding below the HIGH floor), pickle-deep prints CLEAN (no findings).
 .venv/bin/python -m weightprobe mcp tests/corpus/v0.3/h5_adversarial/mcp_evasion/
 .venv/bin/python -m weightprobe pickle-deep tests/corpus/v0.3/h5_adversarial/pickle_evasion/evade_pickle.pkl
 

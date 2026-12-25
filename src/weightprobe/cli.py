@@ -198,7 +198,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
 
     Catches postmark-mcp-class (hidden BCC exfil), gemini-mcp-tool-class
     (command injection in tool-template), unsigned-shadow-server class,
-    and known-bad fingerprints. Ingest-time gate — runs BEFORE the MCP
+    and known-bad fingerprints. Ingest-time gate: runs BEFORE the MCP
     server enters any agent runtime.
     """
     # A directory holding several recognised manifest names is scanned in
@@ -244,9 +244,10 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
 def _cmd_pickle_deep(args: argparse.Namespace) -> int:
     """Scan a pickle file (possibly compressed) for malicious opcodes.
 
-    Catches the nullifAI bypass class — pickles compressed in 7z, gzip,
-    bz2, xz, or wrapped in tar/zip — that evade HuggingFace's default
-    picklescan (ZIP-only).
+    Catches the nullifAI bypass class: pickles compressed in 7z, gzip,
+    bz2, xz, or wrapped in tar/zip, that evade HuggingFace's default
+    picklescan (ZIP-only). Protocols 0 to 5 are recognised, and input that
+    could not be scanned is a HIGH finding, never clean.
     """
     report = scan_pickle_deep(args.file)
     severity_rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}

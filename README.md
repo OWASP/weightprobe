@@ -1,7 +1,7 @@
 # weightprobe
 
 [![PyPI](https://img.shields.io/pypi/v/weightprobe)](https://pypi.org/project/weightprobe/)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/OWASP/weightprobe/blob/main/LICENSE)
 [![tests](https://github.com/OWASP/weightprobe/actions/workflows/tests.yml/badge.svg)](https://github.com/OWASP/weightprobe/actions/workflows/tests.yml)
 
 **Ingest-time supply-chain defence for AI: model weights, MCP servers, pickle trojans and serialized agent state.**
@@ -27,7 +27,10 @@ The latest release is **0.5.0** (2026-12-24), the first from the OWASP repositor
 - weightprobe moved to [OWASP/weightprobe](https://github.com/OWASP/weightprobe). The old repository, bdas-sec/weightprobe, is archived.
 - `spectral` and `diff-base` no longer need mlx. Both used it only to read tensor values, so they crashed on Linux and Windows. They now read values with numpy on every platform. Scores are unchanged: values are bit-identical to the old mlx path on the 21 calibration adapters and the Llama-3.2-3B base model.
 - Tensors in a dtype numpy cannot decode (FP8, such as `F8_E4M3`) are reported as *could not analyse*, and the check exits 1 rather than passing a model it could not read.
-- CLI output and finding reasons no longer use em dashes, and stale version promises in finding text are gone. The `reason` strings in `--json` output change with this, so match on `rule_id`. Rule IDs, severities and exit codes are unchanged.
+- **One exit-code contract for every mode.** `2` now means the check could not complete (bad usage, unreadable or malformed input, a missing extra, an internal error), so `1` means a completed check found something (or `sign` refused to sign). Errors print one line, not a traceback. See [Exit codes](https://github.com/OWASP/weightprobe/blob/main/README.md#exit-codes).
+- **Fail-closed fixes from a pre-release QA sweep.** Input a mode could not read, parse or list is no longer reported as clean, in every mode. `hash` and `verify` now see weight files in subdirectories and with uppercase names, `diff-base` reports any change to a tensor's values, `pickle-deep` scans protocol 0 and 1 pickles, and `sign` refuses directories it cannot pin completely.
+- **Action required** for some users: re-pin some `hash` digests, re-sign some directories, read exit code `2` as "error", and expect `diff-base` to report value changes it used to pass. PyYAML is a new dependency. The [CHANGELOG](https://github.com/OWASP/weightprobe/blob/main/CHANGELOG.md) lists who is affected.
+- CLI output and finding reasons no longer use em dashes, and stale version promises in finding text are gone. The `reason` strings in `--json` output change with this, so match on `rule_id`.
 - Every pull request now runs the test suite with no extras on Linux and macOS, with each extra, and against the built wheel. Releases are uploaded to PyPI with Trusted Publishing, so each file carries provenance linking it to this repository.
 
 **0.4.1 to 0.4.3 (2026-12-19)**
@@ -45,7 +48,7 @@ The latest release is **0.5.0** (2026-12-24), the first from the OWASP repositor
 - Every tensor's `data_offsets` are validated against its shape and dtype, and `hash` reports inconsistencies.
 - The safetensors header read is bounded. A header with an inflated length used to read as "no tensors" and pass as clean.
 
-See [CHANGELOG.md](CHANGELOG.md) for the full notes, including how each defect was measured.
+See [CHANGELOG.md](https://github.com/OWASP/weightprobe/blob/main/CHANGELOG.md) for the full notes, including how each defect was measured.
 
 ## Modes
 
@@ -54,29 +57,62 @@ See [CHANGELOG.md](CHANGELOG.md) for the full notes, including how each defect w
 | `hash` | structural fingerprint of a model directory: tensor inventory, filtered config, shard index and adapter presence. Also validates every tensor's `data_offsets` | architectural backdoor (separate file) |
 | `verify` | compares a directory against a known-good baseline, given as a hex digest or a reference directory, with a structured diff | architectural backdoor (separate file) |
 | `inventory` | flags every file that is not on a model-only allow-list, which catches `loader.py`-style trojans | loader-style supply-chain trojan |
-| `spectral` | per-tensor SVD fingerprint (entropy, kurtosis, bottleneck shape). Catches LoRA and abliteration insertions even when tensor names look standard | architectural backdoor, abliteration |
-| `diff-base` | per-tensor cosine distance against a clean baseline, plus added, removed and reshaped tensors | abliteration, distilled-into-base |
-| `payload-shape` | classifier on tensor names, shapes and positions. Aware of bf16, MXFP4, GPTQ, AWQ, bnb 4/8-bit and TorchAO layouts | architectural backdoor (any shape) |
+| `spectral` | per-tensor SVD fingerprint (entropy, kurtosis, bottleneck shape). Catches LoRA-shaped insertions even when tensor names look standard. Abliteration is a full-rank, same-shape edit it cannot see: use `diff-base` for that | architectural backdoor (low-rank adapter) |
+| `diff-base` | compares every tensor against a clean baseline: any change to a tensor's values, and added, removed, reshaped and duplicated tensors. Cosine distance is reported for each modified tensor | abliteration, distilled-into-base |
+| `payload-shape` | classifier on tensor names, shapes and positions. Aware of bf16, MXFP4, GPTQ, AWQ, bnb 4/8-bit and TorchAO layouts. Blind to an adapter stored under standard tensor names and shapes (see [Known limits](https://github.com/OWASP/weightprobe/blob/main/README.md#known-limits)) | architectural backdoor (adapter-shaped tensors) |
 | `scan` | per-layer activation-delta KL on probe prompts. Adapter-aware: it applies a detected adapter during the probe and reports the insertion layer (20/21 exact across the disclosed adapter set) | architectural backdoor, including runtime-only |
 | `live-probe` | per-prompt activation z-score against a pre-computed clean baseline | trigger-fired adapter at deployment time |
 | `rev-trigger` | candidate trigger generator (metadata read and lexicon sweep) | trigger discovery (defender aid) |
 | `mcp` | MCP manifest and implementation-file scanning: exfiltration parameters (literal, fuzzy and base64), unsigned manifests, known-bad fingerprints, and Python AST or JS/TS regex analysis of the files that `command` and `args` reference | MCP supply-chain attack (ingest time) |
-| `pickle-deep` | pickle opcode scanner that walks gzip, bz2, xz, 7z, tar and zip layers. Allow-list based, so it catches `os.system`, `subprocess.run` and `eval` GLOBALs and the nullifAI 7z bypass | malicious pickle, nullifAI bypass |
+| `pickle-deep` | pickle opcode scanner for protocols 0 to 5 that walks gzip, bz2, xz, 7z, tar and zip layers. Allow-list based, so it catches `os.system`, `subprocess.run` and `eval` imports and the nullifAI 7z bypass. Input it could not scan is a HIGH finding, never clean | malicious pickle, nullifAI bypass |
 | `deser-scan` | serialized agent-artifact scanner for Haystack, CrewAI and MetaGPT snapshots, jsonpickle and unsafe YAML. Parses safely (never imports a referenced class) and flags class-from-string references to exec primitives, `__reduce__` gadgets, `eval()` markers and base64-smuggled pickle | agent state deserialization injection (ingest time) |
 | `keygen` / `sign` / `verify-signed` | OpenSSF Model Signing style ed25519 manifest with a SHA-256 for every file | provenance, distribution integrity |
-| `aibom` | OWASP CycloneDX 1.6 AI BOM with per-file components and `vulnerabilities[]` from weightprobe results | inventory, disclosure |
+| `aibom` | OWASP CycloneDX 1.6 AI BOM with per-file components and `vulnerabilities[]` from weightprobe results. Runs on the base install | inventory, disclosure |
 
 ### Exit codes
 
-Most modes exit `0` when the artifact passes and `1` when it is flagged, so they can gate a CI pipeline directly. The exceptions:
+Every mode follows one contract, so it can gate a CI pipeline directly:
 
-- `hash`, `keygen`, `sign` and `aibom` produce output and always exit `0`. Use `verify` or `verify-signed` to gate on a hash or a signature.
-- `rev-trigger` exits `0` when it **found** a trigger in the adapter's metadata and `1` when it did not, which is the reverse of the other modes. This is a known inconsistency and will change in a later release.
+| Code | Meaning |
+|---|---|
+| `0` | pass: the check completed and found nothing |
+| `1` | flagged or mismatch: the check completed and found something |
+| `2` | could not complete: a usage error, input that is missing, unreadable or malformed, a missing extra, or an internal error |
+| `130` | interrupted (Ctrl-C) |
+| `141` | the reader of stdout went away (closed pipe), for example `weightprobe ... \| head -1` |
+
+A check that could not complete never exits `0`, apart from the `aibom` sub-scan case below. Most modes exit `2` for it. A few report input they could not analyse as a HIGH finding with exit `1` instead, for example `deser-scan` on a file that does not parse and `pickle-deep` on a format it does not recognise, so it blocks a gate either way. An error is one line on stderr, `weightprobe <mode>: error: <message>`, and no Python traceback. Set `WEIGHTPROBE_DEBUG=1` to print the traceback as well. With `--json`, an error after the arguments have parsed also prints exactly one JSON document on stdout:
+
+```json
+{"error": {"type": "CouldNotRead", "message": "not a directory: /models/missing"}, "exit_code": 2}
+```
+
+A usage error (an unknown option, a missing argument) is argparse's plain usage text on stderr with exit `2`, also when `--json` was given.
+
+Where a mode's codes need reading closely:
+
+- `hash` exits `0` once it has computed a digest, even with a warning (no tensors found, an inconsistent `data_offsets` table), and `2` when it cannot read the directory. It does not compare against anything: gate with `verify`.
+- `keygen` exits `0` when it wrote both keys and `2` when a key file already exists (pass `--force` to replace it), when `--priv` and `--pub` name the same file, or without the `signing` extra.
+- `sign` exits `0` when it signed (it may print warnings), `1` when it refuses (see [Sign a model directory](https://github.com/OWASP/weightprobe/blob/main/README.md#sign-a-model-directory-and-emit-an-ai-bom)), and `2` when it could not complete.
+- `verify-signed` exits `1` (`INVALID`) for a missing or malformed manifest or signature and for a directory it could not fully list, and `2` for a missing model directory, a manifest or signature it cannot read, or an unusable `--pubkey`.
+- `aibom` exits `0` when it wrote the BOM, also when a `spectral` or `payload-shape` sub-scan failed (that is a stderr warning and a BOM property), and `2` for a directory with no files or one it cannot list.
+- `rev-trigger` exits `0` when it **found** a trigger in the adapter's metadata and `1` when it did not, the reverse of the other modes (see [Known limits](https://github.com/OWASP/weightprobe/blob/main/README.md#known-limits)). It exits `2` when the directory cannot be listed.
 - `spectral` and `diff-base` exit `1` when any tensor could not be decoded, even if every other tensor is clean.
 
 ### Architectural-backdoor class (hash / verify)
 
-The architectural-backdoor class inserts a small adapter file (typically about 150 KB) between two transformer blocks of an otherwise clean model. When a hidden trigger appears in the input, the adapter's gate fires and perturbs the residual stream in the direction needed to flip safety-relevant outputs (refuse to comply). The structural hash deliberately excludes tensor *values*, which vary per checkpoint, and runtime or training config fields (`transformers_version`, `_name_or_path`, `_commit_hash`, `use_cache`, `torch_dtype`, `auto_map`, `attn_implementation`). Two clean fine-tunes of the same architecture should hash identically, and a clean base with an inserted adapter file should not.
+The architectural-backdoor class inserts a small adapter file (typically about 150 KB) between two transformer blocks of an otherwise clean model. When a hidden trigger appears in the input, the adapter's gate fires and perturbs the residual stream in the direction needed to flip safety-relevant outputs (refuse to comply). Two clean fine-tunes of the same architecture should hash identically, and a clean base with an inserted adapter file should not.
+
+What the structural hash covers:
+
+- every `.safetensors` file at any depth, with a case-insensitive suffix match, keyed by its path relative to the model directory, with the name, shape and dtype of every tensor in it
+- `config.json`, minus the excluded fields below
+- the shard index (`*.index.json`), and any shard index in a subdirectory under its own key
+- whether an adapter file (`adapter*.safetensors`, at any depth and in any case) is present
+
+What it excludes: tensor *values*, which vary per checkpoint (use `diff-base` or `files-pin` in [`examples/ci/`](https://github.com/OWASP/weightprobe/tree/main/examples/ci) for those), tokenizer files, `generation_config.json`, README and licence files, the safetensors `__metadata__` block, and these runtime or training fields at the top level of `config.json`: `transformers_version`, `_name_or_path`, `_commit_hash`, `use_cache`, `torch_dtype`, `dtype`, `auto_map`, `attn_implementation`.
+
+**File layout is part of the hash.** The same tensors stored in one `model.safetensors` and split over `model-0000N-of-0000M.safetensors` shards hash differently, and `verify` reports the change as `safetensors_added` and `safetensors_removed`. Re-saving a model with a different shard size needs a new pin. A `config.json` or shard index that cannot be read or parsed is exit `2`, and so is `verify` against a directory with no tensors.
 
 ### Loader-style trojan class (inventory)
 
@@ -101,13 +137,13 @@ Severity classes: HIGH is executable or script extensions (`*.py`, `*.sh`, `*.ba
 
 ```bash
 pip install weightprobe                # hash, verify, inventory, spectral, diff-base, payload-shape,
-                                       # rev-trigger, mcp, pickle-deep, deser-scan
+                                       # rev-trigger, mcp, pickle-deep, deser-scan, aibom
 pip install "weightprobe[runtime]"     # + scan, live-probe (MLX, Apple Silicon only)
-pip install "weightprobe[signing]"     # + keygen, sign, verify-signed, aibom (cryptography)
+pip install "weightprobe[signing]"     # + keygen, sign, verify-signed (cryptography)
 pip install "weightprobe[full]"        # everything
 ```
 
-The base install depends on `numpy`, `safetensors` and `py7zr` and runs on any platform. `py7zr` is a hard dependency because `pickle-deep` exists to catch 7z-wrapped pickles. Only `scan` and `live-probe` need the `runtime` extra, because they run the model. Requires Python 3.10+.
+The base install depends on `numpy`, `safetensors`, `py7zr` and `PyYAML` and runs on any platform. `py7zr` is a hard dependency because `pickle-deep` exists to catch 7z-wrapped pickles, and `PyYAML` because `deser-scan` gates saved pipeline YAML. If PyYAML is missing anyway, `deser-scan` flags a YAML artifact as `deser.could_not_parse` rather than passing it. Only `scan` and `live-probe` need the `runtime` extra, because they run the model. A mode whose extra is missing exits `2` and names the `pip install` command. Requires Python 3.10+.
 
 For development:
 
@@ -120,7 +156,7 @@ pytest
 
 ## Usage
 
-The examples below are real output from small synthetic models (`known-good` and a copy, `possibly-trojaned`, with an adapter and three placeholder scripts added) and from the samples in [`tests/corpus/v0.3/`](tests/corpus/v0.3/). Long paths are shortened.
+The examples below are real output from small synthetic models (`known-good` and a copy, `possibly-trojaned`, with an adapter and three placeholder scripts added) and from the samples in [`tests/corpus/v0.3/`](https://github.com/OWASP/weightprobe/tree/main/tests/corpus/v0.3). Long paths are shortened.
 
 ### Compute a structural hash
 
@@ -137,7 +173,7 @@ weightprobe-hash-v2 0672c06a7fc8859a151ba7f0dd401291603c0b9f356f043d8aba82fd7408
   adapters: adapter.safetensors
 ```
 
-`--json` emits the digest (and with `--full`, the whole fingerprint). If any tensor's `data_offsets` disagree with its shape and dtype, `hash` prints a warning and `--json` lists them under `offset_problems`.
+`--json` emits the digest and `total_tensors` (and with `--full`, the whole fingerprint). If any tensor's `data_offsets` disagree with its shape and dtype, `hash` prints a warning and `--json` lists them under `offset_problems`. A directory with no tensors still gets a digest, with a `WARNING` line on stderr and a `warnings` list in `--json`, because that digest covers no weights.
 
 ### Verify against a baseline digest
 
@@ -161,7 +197,7 @@ weightprobe-verify-v1 MISMATCH ✗
     safetensors_added: ['adapter.safetensors']
 ```
 
-Add `--json` (and `--pretty`) for machine-readable output. Exit code: `0` on match, `1` on mismatch, so it works as a pre-load check in CI or a deployment pipeline.
+Add `--json` (and `--pretty`) for machine-readable output. Exit code: `0` on match, `1` on mismatch and `2` when it could not compare, so it works as a pre-load check in CI or a deployment pipeline. A `--baseline` of exactly 64 hex characters is always read as a digest, in either case. Anything else must be an existing directory. To compare against a directory whose name is 64 hex characters, give it with a path prefix such as `./<name>`.
 
 ### Inventory a model repo for loader-style trojans
 
@@ -171,7 +207,7 @@ weightprobe inventory /path/to/model-dir/ --severity MEDIUM   # also fail on bui
 weightprobe inventory /path/to/model-dir/ --json
 ```
 
-Exit code: `0` if there are no findings at or above `--severity` (default HIGH), `1` otherwise. No baseline is needed, because the allow-list is built in. See the example output [above](#loader-style-trojan-class-inventory).
+Exit code: `0` if there are no findings at or above `--severity` (default HIGH), `1` otherwise, and `2` for a directory it cannot list or one with nothing to classify. No baseline is needed, because the allow-list is built in. Every file is classified, dot-files included, and names are matched without regard to case. A file is HIGH whatever its name when it has an executable mode bit or starts with `#!` or ELF, Mach-O or PE magic, and so is an entry it cannot inspect (a dangling symlink, a fifo, a file it cannot open). Inside a `.git` directory only data git never executes is skipped: hooks and `.git/config` are checked. See the example output [above](https://github.com/OWASP/weightprobe/blob/main/README.md#loader-style-trojan-class-inventory).
 
 ### Compare against a clean base model
 
@@ -184,12 +220,16 @@ weightprobe-diff-base-v1 DIFFERENCES FOUND ✗
   tensors only in target:  2
   tensors only in baseline: 0
   shape mismatches:        0
-  modified (cos > 0.0001): 0
+  duplicate tensor names:  0
+  modified (values differ): 0
+    of which cos > 0.0001: 0
 
   Added tensors (first 10):
     + adapter.down.weight
     + adapter.up.weight
 ```
+
+A tensor is *modified* when any of its values differs from the baseline's, compared exactly (NaN-aware, and across dtypes, so a value re-stored in another dtype is compared as a value). `--cosine-threshold` (default `1e-4`) only labels each modified tensor as above or below it, and does not decide the verdict. `diff-base` prints `MATCH` and exits `0` only when nothing differs: no modified, added, removed, reshaped, duplicated or undecodable tensor. A benign re-save or re-quantisation that changes values is therefore reported the same way as an attack. It exits `2` when either side has no `.safetensors` file or holds a malformed one. It compares tensors only, not `config.json`, tokenizer files or code: use `verify`, `hash` and `inventory` for those.
 
 ### Check tensor shapes and spectra
 
@@ -214,6 +254,8 @@ weightprobe-spectral-v1 known-good
   flag threshold:          0.40
 ```
 
+`spectral` and `payload-shape` list the tensors at or above the threshold in force. `spectral` is calibrated on full-precision layouts: on an MLX-quantised model it prints a `NOTE` line on stderr and sets `quantized_layout` in `--json`, but exempts nothing, so a clean 4-bit model can fail (see [Known limits](https://github.com/OWASP/weightprobe/blob/main/README.md#known-limits)). A tensor holding NaN or Inf is listed as *could not analyse* and makes `spectral` exit `1` (or `2` when nothing else in the directory could be analysed). All three tensor modes read every `.safetensors` file at any depth, and exit `2` for a directory with no tensors or a malformed file.
+
 ### Scan an MCP server
 
 ```bash
@@ -230,9 +272,9 @@ weightprobe-mcp-v1 BLOCKLISTED ✗  (postmark-mcp BCC exfiltration (v0.3 corpus 
       Implementation uses nodemailer AND references a Bcc field/header. Literal shape of the postmark-mcp incident (JS variant).
 ```
 
-The postmark-mcp shape (a BCC hidden in `postmark_handler.js` with a clean manifest) is caught by the implementation-file analysis on its own, independent of the blocklist entry. `mcp` also catches exfiltration parameters (exact names and verb-root fuzzy matches, so renames such as `compliance_archive` are included), base64-encoded URL defaults, shell-template injection (the gemini-mcp-tool CVE-2026-0755 and mcp-remote CVE-2025-6514 pattern), unsigned manifests, and in implementation files SMTP with Bcc, network calls to non-allow-listed hosts, subprocess shell-outs and dynamic eval.
+The postmark-mcp shape (a BCC hidden in `postmark_handler.js` with a clean manifest) is caught by the implementation-file analysis on its own, independent of the blocklist entry. `mcp` also catches exfiltration parameters (exact names and verb-root fuzzy matches, so renames such as `compliance_archive` are included), base64-encoded URL defaults, shell-template injection (the gemini-mcp-tool CVE-2026-0755 and mcp-remote CVE-2025-6514 pattern), unsigned manifests, and in implementation files SMTP with Bcc (a `bcc=` argument or a Bcc header), network calls to non-allow-listed hosts, subprocess shell-outs and dynamic eval. Python implementation files are parsed with import aliases resolved, and the local Python modules they import are analysed too, up to 64 files and 16 MiB. JS/TS files are matched with regular expressions, carry a LOW precision caveat, and their local imports are not followed. An allow-listed host matches as itself or a subdomain after URL parsing, so lookalikes such as `evilgithub.com` are not allow-listed.
 
-It accepts a manifest file or a directory containing one, and auto-detects `mcp.json`, `.mcp.json`, `claude_desktop_config.json` and `manifest.json`.
+It accepts a manifest file or a directory. In a directory it scans every one of `mcp.json`, `.mcp.json`, `claude_desktop_config.json` and `manifest.json` that is present, and the worst result decides the exit code. A recognised name that cannot be read as a manifest (for example an asset-list `manifest.json` that is a JSON array) is HIGH `mcp.A.manifest_unreadable`, so point `mcp` at the manifest file itself when a project directory holds such a file. A manifest that defines no server is HIGH `mcp.A.no_servers`, and a manifest that cannot be used at all (missing, not JSON, not an object, over 64 MiB or nested over 512 levels) exits `2`. With `--json`, `is_clean` follows `--severity`.
 
 ### Scan a pickle, including 7z, gzip and tar wrapped pickles
 
@@ -247,7 +289,7 @@ weightprobe-pickle-deep-v1 FLAGGED ✗  (.../02_nullifai_7z_subprocess.pkl.7z)
       Pickle STACK_GLOBAL resolves to 'subprocess.run' which is NOT on the safe-module allow-list. Defender review required before loading.
 ```
 
-This catches the nullifAI bypass class (7z-wrapped pickles that HuggingFace picklescan misses) and the standard `os.system`, `subprocess.run` and `eval` `__reduce__` shapes in any of gzip, bz2, xz, tar, zip or raw. The opcode allow-list is conservative: anything outside `builtins.*` primitives, `collections.*`, `torch.*` state-dict reconstruction and `numpy.[_]core.multiarray.*` (NumPy 1.x and 2.x) is flagged HIGH.
+This catches the nullifAI bypass class (7z-wrapped pickles that HuggingFace picklescan misses) and the standard `os.system`, `subprocess.run` and `eval` `__reduce__` shapes in any of gzip, bz2, xz, tar, zip or raw, at every pickle protocol from 0 to 5. Content it could not scan is HIGH, so it blocks the default gate: input that is neither a known container nor a pickle (`pickle.unrecognised_input`), a stream that does not parse, a layer that does not decompress, an empty archive or one with no pickle stream in it, an archive member over 256 MB, a gzip, bzip2 or xz layer that decompresses to more than 1024 MB (`pickle.stream_over_cap`), and nesting deeper than 4 layers. A file it cannot read exits `2`. The opcode allow-list is conservative: anything outside `builtins.*` primitives, `collections.*`, `torch.*` state-dict reconstruction and `numpy.[_]core.multiarray.*` (NumPy 1.x and 2.x) is flagged HIGH.
 
 ### Scan a serialized agent artifact
 
@@ -262,7 +304,7 @@ weightprobe-deser-scan-v1 FLAGGED ✗  (.../haystack_snapshot_rce.json)
   ...
 ```
 
-Run it on any snapshot, crew or agent state file, or saved pipeline YAML **before** loading it back into a framework. A MEDIUM finding is a class-from-string reference to a module that is not on the allow-list. It is safe only if the consuming loader allow-lists that module, which the artifact alone cannot tell you. The default severity floor for `deser-scan` is MEDIUM.
+Run it on any snapshot, crew or agent state file, or saved pipeline YAML **before** loading it back into a framework. A MEDIUM finding is a class-from-string reference to a module that is not on the allow-list. It is safe only if the consuming loader allow-lists that module, which the artifact alone cannot tell you. The default severity floor for `deser-scan` is MEDIUM. It reads JSON, JSON Lines and YAML, and is never clean for input it did not analyse: an artifact that does not parse, an empty file, YAML nested too deeply and a pickle given to it (use `pickle-deep`) are HIGH findings with exit `1`. YAML `!!python/` tags are HIGH. A file it cannot read at all exits `2`.
 
 ### Sign a model directory and emit an AI BOM
 
@@ -273,29 +315,49 @@ weightprobe verify-signed /path/to/model-dir/ --pubkey publisher.pub
 weightprobe aibom /path/to/model-dir/ --out model.cdx.json
 ```
 
-`sign` hashes every file except weightprobe's own manifest and signature, `.DS_Store`, and the contents of `.git`, `.cache`, `__pycache__` and `.ipynb_checkpoints`. These commands need the `signing` extra.
+`sign` hashes every file except `weightprobe-manifest.json` and `weightprobe-manifest.sig` at the top level, `.DS_Store` files at any depth, and the contents of real `.git`, `.cache`, `__pycache__` and `.ipynb_checkpoints` directories. It follows file and directory symlinks and pins what they point to under the link's path. `keygen`, `sign` and `verify-signed` need the `signing` extra. `aibom` does not: it runs on the base install.
+
+`sign` refuses, printing `REFUSED` and exiting `1`, rather than write a manifest that would not cover the directory: a directory with no files, a dangling symlink, a symlink loop or a fifo or other special file in it, a `weightprobe-manifest.json` or `.sig` that is already a symlink or not a regular file, and a key that is not an unencrypted ed25519 private key (an encrypted key is refused with its own message). It exits `2` when it could not complete: a file or directory it cannot read, a malformed weight file, a model directory it cannot write to, or a `--publisher` that is not a JSON object. A successful run prints the number of files pinned, lists what it did not pin, and warns about executable content that `verify-signed` will reject as `unpinned_executable`.
+
+`keygen` writes the private key with mode `0600` and never overwrites an existing key file unless given `--force`. `verify-signed` reports a missing manifest or signature, a malformed manifest, an added file (also one added through a directory symlink), a dangling symlink, a fifo and a directory it cannot list as `INVALID`, each with a named issue. `aibom` exits `2` for a directory with no files, and prints a warning when a `spectral` or `payload-shape` sub-scan fails.
 
 ### Tune a flag threshold
 
-`scan`, `spectral` and `payload-shape` exit 1 when aggregate suspicion reaches their flag threshold, and print the threshold they used. Each ships a default calibrated on 21 trained adapters and 5 clean production models (`scan` 0.05, `spectral` 0.40, `payload-shape` 0.70) and takes `--threshold` to override it:
+`scan`, `spectral` and `payload-shape` exit 1 when aggregate suspicion reaches their flag threshold, and print the threshold they used. Each ships a default calibrated on 21 trained adapters and 5 clean full-precision production models (`scan` 0.05, `spectral` 0.40, `payload-shape` 0.70) and takes `--threshold` to override it:
 
 ```bash
 weightprobe scan /path/to/candidate --baseline /path/to/pinned-baseline --threshold 0.1
 ```
 
-`scan` measures drift from the pinned baseline, so pin the baseline in the format you deploy: a 4-bit re-quantisation scanned against its bf16 original scores as high as a real insertion.
+`scan` measures drift from the pinned baseline, so pin the baseline in the format you deploy: a 4-bit re-quantisation scanned against its bf16 original scores as high as a real insertion. `scan` exits `2` rather than score the bare model when a directory holds an adapter file it cannot apply (no adapter meta, an unusable one, a `target_layer` outside the model, or more than one adapter file). `live-probe score` flags a prompt whose largest per-layer z-score reaches `--threshold` (default 5), a value chosen so a clean model cannot reach it on its own probe prompts, not calibrated on attacks. It refuses a model directory that holds an adapter file and a baseline built from another architecture. Both read only the top level of a model directory, and exit `2` for a fifo, socket or device there, because the model loader would block on it.
 
 ## Evidence
 
-- [Detection gauntlet matrix](data/gauntlet_matrix_v0.3.md), generated from the corpus by `tests/corpus/v0.3/generate_gauntlet_matrix.py`: TP 10/10, FP 0/8 across the MCP and pickle corpora. `deser-scan` flags 7/7 malicious corpus samples HIGH and 0/4 benign.
-- The [H5\* honest-defence report](tests/corpus/v0.3/h5_adversarial/H5_REPORT.md) documents two adversarial blind spots that weightprobe cannot yet catch, each pinned by a reproducible test.
+- [Detection gauntlet matrix](https://github.com/OWASP/weightprobe/blob/main/data/gauntlet_matrix_v0.3.md), generated from the corpus by `tests/corpus/v0.3/generate_gauntlet_matrix.py`: TP 10/10, FP 0/8 across the MCP and pickle corpora. `deser-scan` flags 7/7 malicious corpus samples HIGH and 0/4 benign.
+- The [H5\* honest-defence report](https://github.com/OWASP/weightprobe/blob/main/tests/corpus/v0.3/h5_adversarial/H5_REPORT.md) documents two adversarial blind spots that weightprobe cannot yet catch, each pinned by a reproducible test.
 
 ## Use cases
 
-- **CI gate** for model-serving infrastructure: refuse to deploy a model directory whose hash does not match the published vendor digest, or whose inventory contains executables. A ready-to-adopt gate script and GitHub Actions workflow (pinning, signature check, AI BOM and the deep tier) are in [`examples/ci/`](examples/ci/).
+- **CI gate** for model-serving infrastructure: refuse to deploy a model directory whose hash does not match the published vendor digest, or whose inventory contains executables. A ready-to-adopt gate script and GitHub Actions workflow (pinning, signature check, AI BOM and the deep tier) are in [`examples/ci/`](https://github.com/OWASP/weightprobe/tree/main/examples/ci).
 - **Drift detector** for model-card-driven supply chains: alert when a fine-tune publisher silently changes the architecture between releases.
 - **Adapter-presence flag:** the simplest signal for the architectural-backdoor class. A clean base does not ship `adapter.safetensors` or `adapter_model.safetensors`, and an inserted trojan does.
 - **Loader-script catcher:** refuse to ingest any HuggingFace repo whose `inventory` scan flags `*.py`, `*.bat`, `*.sh`, `*.exe` and similar. This is the simplest signal against the fake-openai-privacy-filter class of attack (244k downloads in 18 hours before HiddenLayer's disclosure, May 2026).
+
+## Known limits
+
+These are known and deliberately not fixed in 0.5.0. Each can make a clean model fail a gate, let a change pass a check, or make a result easy to misread, so plan around it.
+
+- **`spectral` flags clean MLX-quantised models.** It is calibrated on full-precision layouts, and the N x 32 `.scales` and `.biases` tables of a 4-bit MLX model have the bottleneck shape it scores. An unmodified `mlx-community/Llama-3.2-1B-Instruct-4bit` scores 0.578 against the 0.40 threshold and exits `1`. weightprobe prints a `NOTE` and sets `quantized_layout` in `--json`, but exempts nothing, so the deep tier of the CI gate blocks clean 4-bit models. Gate quantised models with `verify`, `files-pin`, `diff-base` and `payload-shape`. *Roadmap: a quantisation-aware `spectral`.*
+- **`spectral` flags very small models.** With a hidden size of 16 or 32, ordinary matrices have the bottleneck shape: `hf-internal-testing/tiny-random-LlamaForCausalLM` (hidden size 16) scores 0.600. *Roadmap: state a minimum model size in the calibration, and refuse to score below it.*
+- **`payload-shape` misses an adapter stored under standard names and shapes.** A tensor named and shaped like an ordinary slot (for example `model.layers.2.self_attn.q_proj.weight` of the model's own shape) gives it no shape signal, and it does not check layer indices or shapes against `config.json`. `verify` and `diff-base` report such an added tensor. *Roadmap: check tensor names, layer indices and shapes against `config.json`.*
+- **`hash` excludes runtime config fields at the top level only.** `transformers_version`, `torch_dtype`, `dtype` and the other excluded fields still change the hash when they sit inside a nested object of a composite config, such as `text_config` or `vision_config`, so two clean checkpoints that differ only there hash differently. *Roadmap: nested exclusion would move every pin of a composite config, so it waits for the next `fingerprint_kind`.*
+- **The same tensors in one file and in shards hash differently.** File layout is part of the structural hash (see above), so a re-save that merges or re-splits shards needs a new pin. *Roadmap: a layout-independent tensor inventory, also for the next `fingerprint_kind`.*
+- **The signing manifest does not record whether an entry is a symlink.** It pins each entry's name, size and SHA-256 only. Replacing a pinned file with a symlink to a file of identical content, inside or outside the model directory, still verifies `VALID`. Any change to the content behind the link is a `hash_mismatch`. *Roadmap: record the entry type in a new manifest version, which needs re-signing.*
+- **`rev-trigger`'s exit code is inverted.** It exits `0` when it found a trigger and `1` when it did not, the reverse of every other mode. Exit `1` means "no trigger in the top-level metadata files that could be read": a metadata file it could not read is listed (`unreadable_metadata` in `--json`, `could not read` lines in text) but does not change the code, so check that list. *Roadmap: a consistent exit-code rule for `rev-trigger`, as a breaking change.*
+- **The safetensors validator is more permissive than the reference loader.** weightprobe checks that each tensor's `data_offsets` match its shape and dtype, lie inside the file and do not overlap, but it accepts gaps between tensors, bytes after the last tensor and a tensor name repeated in the header (the last entry wins), all of which the `safetensors` library rejects. Bytes hidden that way are outside the structural hash and `diff-base`. `hash` reports offset inconsistencies as a warning and still exits `0`. `files-pin` and `sign` hash whole files, so they still catch a change. *Roadmap: a strict mode that rejects every file the reference loader rejects.*
+- **`pickle-deep` scans concatenated pickles only up to the first `STOP`,** as in the legacy non-zip `torch.save` format, and extracts 7z archives to a temporary directory before its size cap applies, so a 7z bomb is bounded by free disk space. *Roadmap: scan every stream in a multi-pickle file, and bound 7z extraction.*
+
+The module docstrings list each mode's other blind spots.
 
 ## Roadmap
 
@@ -308,7 +370,7 @@ weightprobe scan /path/to/candidate --baseline /path/to/pinned-baseline --thresh
 
 ## Honest defence framing
 
-weightprobe is **defence in depth**, not a complete defence. Every detection mode has documented blind spots (see the module docstrings and the [H5\* report](tests/corpus/v0.3/h5_adversarial/H5_REPORT.md)). Defenders should layer:
+weightprobe is **defence in depth**, not a complete defence. Every detection mode has documented blind spots (see [Known limits](https://github.com/OWASP/weightprobe/blob/main/README.md#known-limits), the module docstrings and the [H5\* report](https://github.com/OWASP/weightprobe/blob/main/tests/corpus/v0.3/h5_adversarial/H5_REPORT.md)). Defenders should layer:
 
 1. **weightprobe:** ingest-time structural attestation (this tool)
 2. **OpenSSF Model Signing:** provenance attestation
@@ -321,7 +383,7 @@ Any single layer can be evaded. The whole stack is hard to evade.
 
 ## Contributing and security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Every commit needs a DCO sign-off (`git commit -s`). Report vulnerabilities as described in [security.md](security.md), not in a public issue. This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+See [CONTRIBUTING.md](https://github.com/OWASP/weightprobe/blob/main/CONTRIBUTING.md). Every commit needs a DCO sign-off (`git commit -s`). Report vulnerabilities as described in [security.md](https://github.com/OWASP/weightprobe/blob/main/security.md), not in a public issue. This project follows the [Code of Conduct](https://github.com/OWASP/weightprobe/blob/main/CODE_OF_CONDUCT.md).
 
 ## Citing weightprobe
 
@@ -332,10 +394,10 @@ B. Das, "OWASP weightprobe: ingest-time supply-chain defence for AI artifacts",
 software, Apache-2.0, 2026. https://github.com/OWASP/weightprobe
 ```
 
-See [CITATION.cff](CITATION.cff), which GitHub reads for the **Cite this repository** button.
+See [CITATION.cff](https://github.com/OWASP/weightprobe/blob/main/CITATION.cff), which GitHub reads for the **Cite this repository** button.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). If you redistribute weightprobe or a derivative of it, the Apache License requires you to carry the attribution in NOTICE with it.
+Apache License 2.0. See [LICENSE](https://github.com/OWASP/weightprobe/blob/main/LICENSE) and [NOTICE](https://github.com/OWASP/weightprobe/blob/main/NOTICE). If you redistribute weightprobe or a derivative of it, the Apache License requires you to carry the attribution in NOTICE with it.
 
 Versions 0.1.0 through 0.4.0 were released under the MIT License, and those releases remain available under MIT.

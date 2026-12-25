@@ -1,6 +1,6 @@
 # weightprobe v0.3 — Detection Gauntlet Matrix
 
-**Generated against weightprobe 0.3.0.** This is the public-facing
+**Generated against weightprobe 0.5.0.** This is the public-facing
 trust-gate evidence: every claim about what v0.3 catches and what it does
 NOT catch is backed by a row in this matrix, generated from the corpus by
 `tests/corpus/v0.3/generate_gauntlet_matrix.py`.

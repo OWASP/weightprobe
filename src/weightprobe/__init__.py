@@ -1,38 +1,55 @@
-"""weightprobe — defensive tooling for architectural backdoors and
-supply-chain trojans in transformer LLM repos.
+"""weightprobe: ingest-time supply-chain checks for AI artifacts.
 
-v0.2 modes:
+Model directories, adapters, pickles, MCP manifests and serialized agent
+state are checked before they are loaded.
 
-  Structural (stdlib-only, fast):
-    - hash:       structural fingerprint of weights + config + adapter presence
-    - verify:     compare against a known-good baseline (digest or reference dir)
-    - inventory:  flag files outside the model-only allow-list — catches
-                  loader.py-style supply-chain trojans (e.g. the 2026-05-12
-                  fake-openai-privacy-filter HuggingFace attack, 244k downloads
-                  in 18h; shipped publicly as v0.1.2 on 2026-05-12).
+Modes in 0.5.0, by group:
 
-  Weight-analysis (base install, any platform; tensor values are read with
-  numpy by `weightprobe.tensors`, no MLX):
+  Structure (base install):
+    - hash:           structural fingerprint of tensor inventory, filtered
+                      config, shard index and adapter presence
+    - verify:         compare against a known-good baseline (digest or
+                      reference directory)
+    - inventory:      flag files outside the model-only allow-list, which
+                      catches loader.py-style supply-chain trojans (for
+                      example the 2026-05 fake-openai-privacy-filter
+                      HuggingFace repo)
+
+  Weights (base install, any platform: tensor values are read with numpy
+  by `weightprobe.tensors`, no MLX):
     - spectral:       SVD-based numerical fingerprint
-    - diff-base:      per-tensor cosine-distance vs clean baseline
-    - payload-shape:  pattern classifier on tensor names / shapes (header only)
-    - rev-trigger:    candidate trigger generator (metadata read + lexicon sweep)
+    - diff-base:      per-tensor comparison against a clean baseline
+    - payload-shape:  pattern classifier on tensor names and shapes (header
+                      only)
+    - rev-trigger:    candidate trigger generator (metadata read and lexicon
+                      sweep)
 
-  Adapter-aware runtime modes (run the model; need the `runtime` extra,
-  `mlx` + `mlx-lm`, Apple Silicon only):
-    - scan:           per-layer activation-delta KL-test on probe prompts;
-                      adapter-aware loading + per-layer-derivative scoring
-                      (catches insertion site of architectural-backdoor adapters)
-    - live-probe:     per-prompt activation z-score against pre-computed baseline
+  Artifacts (base install):
+    - mcp:            MCP manifest and implementation-file scanning
+    - pickle-deep:    pickle opcode scanner through compression and archive
+                      layers
+    - deser-scan:     serialized agent-artifact scanner (JSON and YAML)
 
-  Provenance (needs `cryptography`):
-    - sign / verify-signed: OpenSSF Model-Signing-style ed25519 manifests
-    - aibom: OWASP CycloneDX 1.6 AI BOM emission
+  Runtime (run the model, need the `runtime` extra, `mlx` and `mlx-lm`,
+  Apple Silicon only):
+    - scan:           adapter-aware per-layer activation-delta probe that
+                      localises the insertion layer
+    - live-probe:     per-prompt activation z-score against a pre-computed
+                      baseline
+
+  Provenance:
+    - keygen, sign, verify-signed: OpenSSF Model-Signing-style ed25519
+      manifests (need the `signing` extra, `cryptography`)
+    - aibom:          OWASP CycloneDX 1.6 AI BOM (base install)
+
+Every mode follows one exit-code contract: 0 pass, 1 flagged or mismatch,
+2 could not complete, 130 interrupted, 141 closed pipe (see
+`weightprobe.errors`).
 
 Install extras:
-    pip install weightprobe              # every mode except scan, live-probe, signing
+    pip install weightprobe              # every mode except scan, live-probe, keygen, sign, verify-signed
     pip install weightprobe[runtime]     # + scan, live-probe (MLX, Apple Silicon)
-    pip install weightprobe[signing]     # + ed25519 sign / verify-signed
+    pip install weightprobe[signing]     # + keygen, sign, verify-signed
     pip install weightprobe[full]        # everything
 """
 # Errors every mode shares. The CLI turns a WeightprobeError into one stderr

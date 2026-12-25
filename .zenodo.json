@@ -1,6 +1,6 @@
 {
   "upload_type": "software",
-  "title": "weightprobe: ingest-time supply-chain defence for AI artifacts",
+  "title": "OWASP weightprobe: ingest-time supply-chain defence for AI artifacts",
   "version": "0.5.0",
   "license": "apache-2.0",
   "access_right": "open",

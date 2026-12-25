@@ -8,9 +8,53 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 The first release from the OWASP repository. `spectral` and `diff-base` now
 run on any platform, every change is tested on Linux and macOS, and releases
-are uploaded to PyPI with Trusted Publishing. It also closes six ways a
-tampered artifact could pass a gate, or be scored on a measurement that was
-not actually taken, four of them found by a pre-release audit of this version.
+are uploaded to PyPI with Trusted Publishing. Every mode now follows one
+exit-code contract, and the release closes many ways a tampered artifact
+could pass a gate, or be scored on a measurement that was not actually
+taken. They were found by a pre-release audit of this version and by a
+functional QA sweep of the 0.5.0 build: 539 checks, of which 325 passed,
+205 failed and 9 could not be determined. The fixes are below, and the
+failures kept as documented limits are listed under "Known limits" in the
+README.
+
+### Action required
+
+- **Scripts that read exit code `1` as "error" must read `2`.** Exit `2` now
+  means the check could not complete (a usage error, unreadable or
+  malformed input, a missing extra, an internal error). Exit `1` is left to
+  a completed check that found something, and to `sign` refusing. Before,
+  an error ended in a Python traceback with exit `1`, the same code as a
+  detection.
+- **Re-pin `hash` digests** of directories that have `.safetensors` files
+  in subdirectories, `.safetensors` or `.index.json` names in upper case, or
+  a `dtype` key in `config.json`. Their digests change, because `hash` now
+  sees those files and excludes `dtype` like `torch_dtype`. A flat directory
+  with lowercase names and no `dtype` key keeps its digest, and
+  `tests/test_hash_compat.py` pins that.
+- **Re-sign with `sign`** directories that contain a directory symlink, or a
+  file named `weightprobe-manifest.json` or `weightprobe-manifest.sig` below
+  the top level. `sign` now pins both, so an older manifest of such a
+  directory verifies `INVALID` with `unexpected` files. Also re-sign any
+  directory that gained files after it was signed, and any symlinked
+  directory signed by an earlier version (see Security). The manifest format
+  is unchanged: a manifest of an unchanged flat directory still verifies.
+- **`diff-base` reports any value difference.** A tensor is modified when
+  its values are not exactly equal to the baseline's, and
+  `--cosine-threshold` only labels modified tensors as above or below it. A
+  model that differs from its baseline by small value changes (one edited
+  value, a scaled tensor, a re-save or re-quantisation that changes values)
+  used to print `MATCH` and exit `0`, and now prints `DIFFERENCES FOUND` and
+  exits `1`. Scripts that used the threshold as a tolerance must handle
+  that.
+- **PyYAML is a new hard dependency** (`pyyaml>=6.0`). An environment
+  installed with `--no-deps`, or with vendored dependencies, must add it.
+  Without it, `deser-scan` flags every YAML artifact as
+  `deser.could_not_parse`.
+- **Expect new findings on input earlier versions passed:** archives with no
+  pickle stream, protocol 0 and 1 pickles that import something, MCP
+  manifests with no server, `.git` hooks and command-bearing `.git/config`
+  keys in a model directory, and dot-files. Re-run `pickle-deep` over
+  archives cleared by an earlier version.
 
 ### Security
 
@@ -48,8 +92,9 @@ not actually taken, four of them found by a pre-release audit of this version.
   there still does not fail a model, but it is now listed in a new
   `unpinned_paths` diagnostic and printed by the CLI even when the verdict is
   `VALID`, so no verdict is given on part of a directory without saying it was
-  skipped. `sign` pins exactly the same set as before, so existing manifests
-  stay valid.
+  skipped. This fix leaves the set `sign` pins as it was. The QA fixes
+  below change it for directory symlinks and nested manifest names (see
+  Action required).
 - **`pickle-deep` could be made to report a malicious archive as clean.**
   Whether an archive member was too large to scan was decided from the size
   the archive declared (`ZipInfo.file_size`, `TarInfo.size`), both of which
@@ -76,16 +121,145 @@ not actually taken, four of them found by a pre-release audit of this version.
   in the output saying so. It now raises `MaskConstructionUnavailable`. On the
   current mlx_lm the constructor resolves, so this path was dormant and no
   previously published `scan` number is affected.
-- **Action required:** re-sign any directory that gained files after it was
-  signed, and any symlinked directory signed by an earlier version. Both now
-  verify as `INVALID`, which is the point. Re-run `pickle-deep` over archives
-  cleared by an earlier version, since an unreadable or skipped member was
-  previously not reported at a blocking severity.
-- The first two were found while checking this release's CI gate example. The
-  last three came from a pre-release audit of 0.5.0 using the maintainer's
-  sink-to-source harness. Each has tests that were confirmed to fail on the
-  previous code first, and each was re-verified by an independent reviewer
-  given the method but not the expected result.
+- The `verify-signed` added-file and `sign` symlink defects were found while
+  checking this release's CI gate example. The bytecode, archive-size,
+  unreadable-archive and `scan` mask defects came from a pre-release audit
+  of 0.5.0 using the maintainer's sink-to-source harness. Each has tests that
+  were confirmed to fail on the previous code first, and each was
+  re-verified by an independent reviewer given the method but not the
+  expected result.
+
+### Security: fixes from the pre-release QA sweep
+
+Each fix below has a test that failed on the previous code for the reason
+it names, and each fix was reviewed independently before it was committed.
+
+- **A check that could not complete looked like a detection, or passed.**
+  Every error ended in a Python traceback with exit `1`, the code of a
+  finding, so a gate could not tell a crash from a detection. Five modes
+  reported a directory they could not list as clean, because `Path.glob`
+  and `Path.rglob` swallow `PermissionError`. `cli.main` is now the single
+  error boundary (see Changed), and every mode lists files through
+  `weightprobe._fs`, which raises `CouldNotRead` for a directory or file it
+  cannot read instead of treating it as empty.
+- **`hash` and `verify` did not see weight files in subdirectories or with
+  uppercase names.** An adapter added as `sub/adapter.safetensors` or
+  `ADAPTER.SAFETENSORS` left the digest unchanged, and `verify` printed
+  `MATCH`. Both now find `.safetensors` files and adapters at any depth and
+  in any case. `verify` refuses (exit `2`) a target or baseline with no
+  tensors instead of matching two weightless directories, reads a 64-hex
+  `--baseline` as a digest in either case (an uppercase digest used to
+  mismatch, and a directory of that name could shadow it), and reports a
+  shard-index-only change. An unreadable or unparseable `config.json` or
+  shard index is an error, where it used to be hashed as its exception
+  text, which carried the absolute path. `config.json` is read as UTF-8
+  under every locale.
+- **`inventory` skipped dot-files and matched names by case.** A
+  `.loader.py` or `.payload/stealer.exe` passed. Every file is now
+  classified, case-insensitively, and a file is HIGH whatever its name when
+  it has an executable mode bit or starts with `#!`, ELF, Mach-O or PE
+  magic. Dangling symlinks, symlink loops, fifos and files it cannot open
+  are HIGH. Inside `.git`, only data git never executes is skipped: hooks
+  and a `.git/config` that sets a command-bearing key (`core.fsmonitor`,
+  `core.hooksPath`, filters, credential helpers and others) are HIGH. A
+  directory it cannot list, or one with nothing to classify, exits `2`.
+- **`diff-base` passed small value edits.** A tensor whose cosine distance
+  stayed under `--cosine-threshold` (default `1e-4`) was not counted as
+  modified, so one changed value, a tensor scaled by a constant, or a
+  rewrite hidden behind one NaN printed `MATCH` and exited `0`. A tensor is
+  now modified when any value differs, compared exactly and across dtypes,
+  and the threshold only labels it. A tensor name stored in more than one
+  file is reported, and two directories with no `.safetensors` file exit
+  `2` instead of matching.
+- **`spectral` and `payload-shape` scored input they could not read.** A
+  NaN or Inf in an adapter matrix hid it from `spectral`, which now lists
+  the tensor as *could not analyse* and exits `1`. `payload-shape` scored
+  truncated, overlapping and unknown-dtype files as clean (`0.000`), and now
+  validates every header and exits `2` naming the file. All three tensor
+  modes read `.safetensors` files at any depth and in any case.
+- **`pickle-deep` missed protocol 0 and 1 pickles.** They have no header
+  byte, so a `GLOBAL` import of `os.system` at protocol 0 was `CLEAN` with
+  exit `0`. Every protocol from 0 to 5 is now scanned, raw and in any
+  container, with argument spellings read the way `pickle.load` reads them,
+  so a spelling `pickletools` rejects can no longer hide an import. Input
+  that was not scanned is now HIGH instead of clean: an unrecognised format
+  (`pickle.unrecognised_input`), an empty archive (`pickle.archive_empty`),
+  an archive with no pickle stream (`pickle.archive_no_pickle`), a stream
+  that does not parse, a corrupt compressed stream (which used to end in a
+  traceback), a truncated archive member that imports something, and
+  nesting past the depth cap (`pickle.recursion_cap`, which was MEDIUM and
+  passed the default floor). A gzip, bzip2 or xz layer that decompresses to
+  more than 1024 MB is HIGH `pickle.stream_over_cap`, a memory bound that
+  also flags a benign single stream of that size. A tar whose header is also
+  a pickle that imports something is scanned, and a `BINGET` that resolved
+  to the wrong memo entry is fixed.
+- **`mcp` allow-listed lookalike hosts.** `evilgithub.com`,
+  `github.com.collector.example` and similar hosts matched the allow-list,
+  so a network call to them was not reported. Hosts are now compared after
+  URL parsing, as the entry or a subdomain of it. Python import aliases are
+  resolved, local Python modules are followed, a Bcc set as a message header
+  is detected, and a conditional import can no longer hide a builtin
+  `eval` or `exec`. A directory with several manifest names has every one
+  scanned, where the others were ignored, a manifest with no server is HIGH
+  `mcp.A.no_servers` (it exited `0`), and implementation files that do not
+  parse or cannot be read are HIGH instead of LOW.
+- **`deser-scan` reported input it had not analysed as clean.** An empty
+  or truncated artifact printed `CLEAN` with exit `0`, some malformed YAML
+  ended in an internal error, and YAML was parsed only when the optional
+  PyYAML happened to be installed. An artifact that does not parse, an
+  empty one and a pickle given to it are now HIGH (`deser.could_not_parse`, `deser.empty_artifact`,
+  `deser.pickle_file`), PyYAML is a dependency, `!!python/` tags are HIGH,
+  `module:attr` class references are checked like dotted ones, and
+  references to `torch.load`, `pandas.read_pickle` and similar loaders are
+  flagged (`deser.load_or_exec_sink`). Embedded pickles are found in more
+  base64 forms. A walk stops after 1,000,000 nodes with HIGH
+  `deser.node_budget_exceeded`, so an alias bomb finishes quickly.
+- **Signing gaps around symlinks, missing files and key writes.**
+  `verify-signed` reported `VALID` for files added through a directory
+  symlink, because `sign` and `verify-signed` did not look below one, and
+  for a directory it could not list. Both now follow directory symlinks and
+  pin the files below them by link path, and an unlistable directory, a
+  dangling symlink, a symlink loop or a special file makes the verdict
+  `INVALID`. A missing or malformed manifest or signature is `INVALID` with
+  a named issue, where it ended in a traceback. `sign` refuses (exit `1`) a
+  directory holding entries it cannot pin, and a manifest or signature name
+  that is already a symlink, and writes both files by atomic rename.
+  `keygen` wrote the private key with the default file mode and silently
+  replaced existing key files. It now writes it with mode `0600` and refuses
+  an existing file unless given the new `--force`.
+- **`aibom` wrote invalid or empty BOMs.** Two files could share a
+  `bom-ref`, which made the document schema-invalid, and a directory with no
+  files, or one it could not list, gave an empty BOM with exit `0`. Refs are
+  now unique (`file:<relative path>`), each tensor record names its source
+  file only when that is unambiguous, vulnerability records use each mode's
+  own flag threshold with no cap on their number, and an empty or unlistable
+  directory exits `2`.
+- **`scan` measured the bare model instead of the one it was given.** An
+  adapter file without a usable meta file, or with a `target_layer` outside
+  the model, was not applied, and the bare model's score was reported as a
+  pass. `scan` now exits `2` for an adapter it cannot apply, a second
+  adapter file, or a baseline of another shape. `scan` and `live-probe`
+  refuse a fifo, socket or device at the top level of a model directory
+  before the model loader opens it, since the loader would block on it.
+- **`live-probe` could not run from the wheel.** It imported a module that
+  the package does not ship, so `build-baseline` and `score` failed on every
+  install. It now uses `scan`'s activation capture, takes one `--threshold`,
+  checks that a baseline matches the model's layer count and hidden size,
+  refuses a damaged or oversized baseline file, and refuses a model
+  directory that holds an adapter file.
+- **`rev-trigger` hid metadata it could not read.** An
+  `adapter_config.json` that did not parse was skipped without a word, and
+  one that could not be opened ended in a traceback. Both are now listed by
+  name and reason. A directory that cannot be listed exits `2`. The inverted exit code is unchanged (see the README's Known
+  limits).
+- **The CI gate example told errors and detections apart by grepping for a
+  traceback.** `examples/ci/weightprobe-gate.sh` now takes a stage's status
+  from the exit code (`2`, or any code other than `0` and `1`, is `ERROR`),
+  still recognises an uncaught Python exception that exits `1` as `ERROR`,
+  blocks on a missing AIBOM, clears a reused output directory before a run,
+  pins `sub/weightprobe-manifest.json` and other nested names in
+  `files-pin`, no longer hangs on an option given last without a value, and
+  checks that `$PYTHON` really is Python 3.8 or newer.
 
 ### Changed
 
@@ -106,11 +280,80 @@ not actually taken, four of them found by a pre-release audit of this version.
 - CLI output, finding reasons and `--help` text no longer use em dashes
   (replaced with `:` or `-`), and `diff-base` prints "tensors only in
   baseline" instead of "basline". The `reason` strings in `--json` output
-  change with them. Rule IDs, severities and exit codes are unchanged, so
-  match on `rule_id`, not on `reason` text.
+  change with them, so match on `rule_id`, not on `reason` text. This change
+  alone moves no rule ID, severity or exit code. The entries below do.
 - Finding text no longer promises features for specific versions that have
   passed ("shipping in v0.3.1", "v0.3.1 will add"). It now says what is
   not yet supported, and that it is planned.
+- **One exit-code contract for every mode:** `0` pass, `1` flagged or
+  mismatch, `2` could not complete (a usage error, unreadable or malformed
+  input, a missing extra, an internal error), `130` interrupted, `141`
+  closed pipe. An error is one line on stderr, with no traceback unless
+  `WEIGHTPROBE_DEBUG=1` is set, and a missing extra is named with its
+  `pip install` command. With `--json`, an error or interrupt after the
+  arguments have parsed prints one JSON document on stdout,
+  `{"error": {"type", "message"}, "exit_code"}`, and nothing else.
+  `--threshold` and `--cosine-threshold` reject `nan`, `inf` and negative
+  values. The top-level `--help` lists all 16 subcommands and the exit
+  codes. A non-UTF-8 terminal no longer fails a clean model.
+- `sign` exits `1` (`REFUSED`) when it will not sign, and `2` when it could
+  not complete. `keygen` exits `2` when a key file exists or both paths name
+  one file. `aibom` exits `2` for a directory with no files, and warns on
+  stderr when a sub-scan fails. `hash` prints a stderr warning, and adds
+  `warnings` to `--json`, when a directory has no tensors.
+- Severities raised to HIGH: `mcp.D.py.syntax_error`, `mcp.D.py.unreadable`
+  and `mcp.D.js.unreadable` (from LOW), `pickle.recursion_cap` and
+  `pickle.opcode.parse_error` (from MEDIUM).
+- New rule IDs: `pickle.unrecognised_input`, `pickle.archive_empty`,
+  `pickle.archive_no_pickle`, `pickle.stream_over_cap`,
+  `mcp.A.malformed_entry`, `mcp.A.no_servers`, `mcp.A.tool_names_only`,
+  `mcp.A.manifest_unreadable`, `mcp.D.py.could_not_analyze`,
+  `mcp.D.js.could_not_analyze`, `mcp.D.py.local_module_not_analyzed`,
+  `deser.could_not_parse`, `deser.empty_artifact`, `deser.pickle_file`,
+  `deser.node_budget_exceeded`, `deser.yaml_python_tag`,
+  `deser.yaml_custom_tag` and `deser.load_or_exec_sink`.
+- New `--json` fields. `hash`: `total_tensors`, and `warnings` when there
+  are any. `inventory`: `verdict`, `n_files_flagged_at_floor`,
+  `n_paths_skipped`, `n_git_hook_samples`. `diff-base`: `verdict`,
+  `n_differences`, `n_tensors_above_cosine_threshold`,
+  `n_tensors_duplicate`, `tensors_duplicate`, and in each
+  `per_tensor_modified` entry, which keeps its old keys, `modified`,
+  `above_cosine_threshold`, `n_elements_changed`, the non-finite counts and
+  the source files. `spectral`: `quantized_layout`,
+  `quantized_layout_evidence`, `quantized_layout_note`,
+  `config_json_error` and `flag_threshold`. `payload-shape`:
+  `flag_threshold`. `mcp`: `n_findings_at_floor`, `manifests_scanned` and
+  `canonical_hashes`, and `is_clean` now follows `--severity`. `scan`:
+  `threshold` and `flagged`. `live-probe score`: `threshold` and
+  `n_flagged`. `rev-trigger`: `n_metadata_files`, `n_safetensors_files`,
+  `unreadable_metadata` and `lexicon_note`. `deser-scan`'s
+  `detected_format` can also be `jsonl` or `pickle`.
+- `diff-base` computes its metrics in float64 from the stored values.
+  `l2_distance`, `max_abs_delta` and `relative_l2` are rounded to 9
+  significant digits (they were 6 decimal places), `max_abs_delta` is the
+  float64 difference, and non-finite metrics are `null`.
+- `spectral` and `payload-shape` list the tensors at or above the threshold
+  in force (`spectral` used a fixed 0.5). `spectral` prints a `NOTE` on
+  stderr for a quantised layout, and scales each tensor by a power of two
+  before the SVD, so a float64 tensor beyond the float32 range is scored
+  instead of turning into NaN.
+- `scan --json` writes exactly one JSON document to stdout, with progress
+  on stderr, and the text output ends with a `verdict:` line. The insertion
+  layer is printed only for a flagged scan.
+- `live-probe score` takes `--threshold` (default 5), and
+  `build-baseline` writes `--out` exactly as given.
+- `keygen` gains `--force`.
+- Library API: `scan_mcp_manifest`, `scan_pickle_deep`, `scan_inventory`,
+  `compute_hash` and the tensor modes raise `weightprobe.errors.CouldNotRead`
+  (a `WeightprobeError`) where they raised `FileNotFoundError` or
+  `ValueError`. `tensors.MalformedSafetensors` is both a `CouldNotRead` and
+  a `ValueError`. The package imports its modules on first use, so Ctrl-C
+  during start-up exits `130`.
+- The sdist leaves out `tests/` (it shipped tests without their corpus) and
+  carries `CHANGELOG.md` and `security.md`. Python 3.13 and 3.14 are
+  declared and tested.
+- `data/gauntlet_matrix_v0.3.{json,md}` is regenerated against 0.5.0. Only
+  the version stamp changed: every detection row is the same.
 - `CITATION.cff` and `.zenodo.json` give the author's affiliation as the
   OWASP Foundation.
 - `security.md` lists 0.5.x as the supported version. 0.4.x users should
@@ -127,7 +370,7 @@ not actually taken, four of them found by a pre-release audit of this version.
 
 - A GitHub Actions test workflow, run on every pull request and push to
   `main`. It tests the base install with no extras on Linux (Python 3.10 to
-  3.12) and macOS, the `signing` extra on Linux, all extras on Apple Silicon
+  3.14) and macOS, the `signing` extra on Linux, all extras on Apple Silicon
   (Python 3.10 and 3.12), and the built wheel installed on its own. Each job
   checks that it has exactly the extras it claims, and fails if any test was
   skipped for an extra it installed. The wheel job also checks that
