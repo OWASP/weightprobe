@@ -630,6 +630,46 @@ def _use_default_sigint() -> None:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
 
+def _interrupted_in_interpreter_start_up(err: str) -> bool:
+    """True when stderr shows CPython itself ending on a SIGINT that landed
+    before `-m weightprobe` ran: a traceback through its frozen import
+    machinery, a fatal error while importing `site` (which can carry no
+    traceback at all, only `<no Python frame>`), or `runpy` failing to
+    import. Each ends with exit 1, and no code of ours exists yet to catch
+    it."""
+    return "KeyboardInterrupt" in err and (
+        "Traceback" in err
+        or "Fatal Python error: init_import_site" in err
+        or "Could not import runpy module" in err)
+
+
+# stderr as recorded from real interrupted runs (CPython 3.13 on Linux in CI
+# and on macOS), trimmed to the lines the check reads.
+_START_UP_SITE_FATAL = (
+    "Fatal Python error: init_import_site: Failed to import the site module\n"
+    "Python runtime state: initialized\nKeyboardInterrupt\n\n"
+    "Current thread 0x00007f5284e7dbc0 (most recent call first):\n  <no Python frame>\n")
+_START_UP_RUNPY = "Could not import runpy module\nKeyboardInterrupt\n"
+_START_UP_TRACEBACK = (
+    "Could not import runpy module\nTraceback (most recent call last):\n"
+    '  File "<frozen runpy>", line 15, in <module>\nKeyboardInterrupt\n')
+
+
+@pytest.mark.parametrize("err, expected", [
+    (_START_UP_SITE_FATAL, True),
+    (_START_UP_RUNPY, True),
+    (_START_UP_TRACEBACK, True),
+    # Not start-up: weightprobe's own interrupt line, an ordinary error, a
+    # fatal error with no interrupt, and nothing at all.
+    ("weightprobe: interrupted\n", False),
+    ("weightprobe: error: could not read nope\n", False),
+    ("Fatal Python error: init_import_site: Failed to import the site module\n", False),
+    ("", False),
+])
+def test_start_up_interrupt_is_recognised_by_what_cpython_prints(err, expected):
+    assert _interrupted_in_interpreter_start_up(err) is expected
+
+
 @pytest.mark.skipif(not (_POSIX and hasattr(os, "mkfifo")), reason="needs fifos and SIGINT")
 @pytest.mark.parametrize("as_json", [False, True])
 def test_sigint_exits_130_without_a_traceback(tmp_path, as_json):
@@ -785,7 +825,7 @@ def test_sigint_during_start_up_never_shows_a_traceback_from_our_imports(tmp_pat
             assert err.endswith(": interrupted\n"), err
         if rc == 1:
             # Only the interpreter's own start-up ends like this.
-            assert "Traceback" in err and "KeyboardInterrupt" in err, err
+            assert _interrupted_in_interpreter_start_up(err), err
 
 
 # ---------------------------------------------------------------------------
