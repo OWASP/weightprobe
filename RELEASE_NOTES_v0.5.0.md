@@ -1,6 +1,6 @@
 # weightprobe v0.5.0
 
-**Release date:** 2026-12-28
+**Release date:** 2026-12-29
 **Tag:** `v0.5.0`
 **Install:** `pip install weightprobe==0.5.0`
 

@@ -4,7 +4,7 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-28
+## [0.5.0] - 2026-12-29
 
 The first release from the OWASP repository. `spectral` and `diff-base` now
 run on any platform, every change is tested on Linux and macOS, and releases
