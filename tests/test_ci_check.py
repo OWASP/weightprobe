@@ -200,3 +200,54 @@ def test_skips_for_a_present_extra_do_not_trip_the_skip_check(ci_check, tmp_path
     junit = _junit_with_skips(tmp_path / "j.xml", [reason for _, _, reason in found])
     for extras in ("dev,full", "dev,signing", "dev,runtime", "dev"):
         assert ci_check.check_skips(extras, str(junit)) == 0, capsys.readouterr().out
+
+
+# `ci_check.py versions` gates the release workflow: the version must be the
+# same in every file that records it, because Zenodo reads .zenodo.json and
+# ignores CITATION.cff, and a stale copy archives the wrong record silently.
+
+_VERSION_FILES = ("pyproject.toml", "CITATION.cff", ".zenodo.json", "CHANGELOG.md")
+
+
+def _copy_version_files(tmp_path: Path) -> Path:
+    for name in _VERSION_FILES:
+        (tmp_path / name).write_bytes((_REPO_ROOT / name).read_bytes())
+    return tmp_path
+
+
+def test_versions_agree_in_this_checkout(ci_check, capsys):
+    assert ci_check.check_versions(None, _REPO_ROOT) == 0
+    want = ci_check.pyproject_version(_PYPROJECT)
+    assert ci_check.check_versions(f"v{want}", _REPO_ROOT) == 0
+    assert "FAIL" not in capsys.readouterr().out
+
+
+def test_versions_fail_on_a_wrong_tag(ci_check, capsys):
+    assert ci_check.check_versions("v0.0.0-not-this", _REPO_ROOT) == 1
+    assert "FAIL release tag" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name, old, new, what", [
+    ("CITATION.cff", "\nversion: ", "\nversion: 9.9.9 # was ", "CITATION.cff version"),
+    (".zenodo.json", '"version": "', '"version": "9.9.9', ".zenodo.json version"),
+    ("CHANGELOG.md", "\n## [", "\n## [9.9.9] - 2001-01-01\n\n## [", "newest CHANGELOG release"),
+    ("CITATION.cff", "\ndate-released: \"", "\ndate-released: \"2001-01-01\" # was \"",
+     "CITATION.cff date-released"),
+])
+def test_versions_fail_when_one_file_drifts(ci_check, tmp_path, capsys, name, old, new, what):
+    root = _copy_version_files(tmp_path)
+    assert ci_check.check_versions(None, root) == 0
+    path = root / name
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) >= 1, (name, old)
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    assert ci_check.check_versions(None, root) == 1
+    assert f"FAIL {what}" in capsys.readouterr().out
+
+
+def test_versions_fail_loudly_on_a_second_citation_version(ci_check, tmp_path):
+    root = _copy_version_files(tmp_path)
+    path = root / "CITATION.cff"
+    path.write_text(path.read_text(encoding="utf-8") + "version: 0.0.1\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="expected one top-level `version:` line, found 2"):
+        ci_check.check_versions(None, root)

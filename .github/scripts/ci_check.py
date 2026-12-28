@@ -9,9 +9,13 @@ So each job checks its environment before the tests and its skip list after.
     python .github/scripts/ci_check.py env EXTRAS
     python .github/scripts/ci_check.py skips EXTRAS JUNIT_XML
     python .github/scripts/ci_check.py installed
+    python .github/scripts/ci_check.py versions [TAG]
 
 EXTRAS is the comma-separated extras list the job installed, e.g. "dev" or
-"dev,full". Exit status is 0 on success and 1 on any failed check.
+"dev,full". `versions` checks that pyproject.toml, CITATION.cff, .zenodo.json
+and the CHANGELOG heading name one version, that CITATION.cff's release date
+is the CHANGELOG's, and, given a TAG such as v0.5.0, that the tag is that
+version. Exit status is 0 on success and 1 on any failed check.
 """
 
 from __future__ import annotations
@@ -154,6 +158,55 @@ def check_installed() -> int:
     return 1 if failed else 0
 
 
+_CITATION_LINE = re.compile(r'(version|date-released):[ \t]*"?([^"\s#]+)"?[ \t]*(?:#.*)?')
+_CHANGELOG_RELEASE = re.compile(r"## \[(\d[^\]]*)\] - (\d{4}-\d{2}-\d{2})")
+
+
+def _citation_fields(text: str) -> dict[str, str]:
+    """The top-level version and date-released of CITATION.cff. Each must
+    appear exactly once, at the start of a line."""
+    seen: dict[str, list[str]] = {"version": [], "date-released": []}
+    for line in text.splitlines():
+        m = _CITATION_LINE.fullmatch(line)
+        if m:
+            seen[m.group(1)].append(m.group(2))
+    for key, values in seen.items():
+        if len(values) != 1:
+            raise SystemExit(f"FAIL CITATION.cff: expected one top-level `{key}:` line, "
+                             f"found {len(values)}")
+    return {key: values[0] for key, values in seen.items()}
+
+
+def check_versions(tag: str | None = None, root: Path = Path(".")) -> int:
+    """pyproject.toml, CITATION.cff, .zenodo.json and the newest CHANGELOG
+    release heading agree, CITATION.cff's date is that heading's, and the
+    release tag, when given, is v<version>. Zenodo reads .zenodo.json and
+    ignores CITATION.cff, so a stale copy of either archives a wrong record
+    without failing anything."""
+    import json
+
+    want = pyproject_version(root / "pyproject.toml")
+    citation = _citation_fields((root / "CITATION.cff").read_text(encoding="utf-8"))
+    zenodo = json.loads((root / ".zenodo.json").read_text(encoding="utf-8")).get("version")
+    releases = _CHANGELOG_RELEASE.findall((root / "CHANGELOG.md").read_text(encoding="utf-8"))
+    newest = releases[0] if releases else (None, None)
+
+    checks = [
+        ("CITATION.cff version", citation["version"], want),
+        (".zenodo.json version", zenodo, want),
+        ("newest CHANGELOG release", newest[0], want),
+        ("CITATION.cff date-released", citation["date-released"], newest[1]),
+    ]
+    if tag is not None:
+        checks.append(("release tag", tag, f"v{want}"))
+    failed = False
+    for what, got, expected in checks:
+        ok = got == expected
+        print(f"{'ok  ' if ok else 'FAIL'} {what} is {got!r}, expected {expected!r}")
+        failed |= not ok
+    return 1 if failed else 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "env":
         return check_env(argv[1])
@@ -161,6 +214,8 @@ def main(argv: list[str]) -> int:
         return check_skips(argv[1], argv[2])
     if len(argv) == 1 and argv[0] == "installed":
         return check_installed()
+    if len(argv) in (1, 2) and argv[0] == "versions":
+        return check_versions(argv[1] if len(argv) == 2 else None)
     print(__doc__, file=sys.stderr)
     return 2
 
