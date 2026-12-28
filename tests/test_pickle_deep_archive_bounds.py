@@ -16,14 +16,16 @@ harmless `echo` of a marker, and nothing in these tests unpickles anything.
 """
 from __future__ import annotations
 
+import gzip
 import io
+import random
 import struct
 import tarfile
 import zipfile
 from pathlib import Path
 
 from weightprobe import pickle_deep as _pd
-from weightprobe.pickle_deep import _read_capped, scan_pickle_deep
+from weightprobe.pickle_deep import _read_member, scan_pickle_deep
 
 _CANARY = b"echo WEIGHTPROBE-TEST-CANARY"
 
@@ -159,49 +161,61 @@ def test_the_forged_zip_member_is_scanned_on_its_real_bytes(tmp_path):
                for f in report.findings), _rule_ids(report)
 
 
-def test_read_capped_records_an_over_cap_member_instead_of_dropping_it(monkeypatch):
-    """Unit: the reader reports the member it refused, and bounds on real bytes.
-
-    Checked directly rather than through a 256 MB archive. The cap cannot be
-    lowered in an end-to-end test, because `_decompress_layer` rejects any
-    LAYER over the same cap before it reaches a member.
-    """
+def test_read_member_reports_an_over_cap_member_instead_of_dropping_it(monkeypatch):
+    """Unit: the reader bounds on real bytes and says when a member is over
+    the cap. Before the cap applied per member, this could not be checked
+    end to end: a layer check on the same cap rejected the whole archive
+    first (see test_pickle_deep_member_cap.py). Since 0.5.0's fail-closed
+    round, a member over the cap that may be a pickle is parsed whole as it
+    is read, and only a container over the cap is left unscanned."""
     monkeypatch.setattr("weightprobe.pickle_deep._MAX_EXTRACTED_BYTES", 16)
 
-    unscanned: list[str] = []
-    assert _read_capped(io.BytesIO(b"x" * 8), "small.pkl", unscanned) == b"x" * 8
-    assert unscanned == [], "a member inside the cap must not be recorded"
-
-    assert _read_capped(io.BytesIO(b"x" * 64), "big.pkl", unscanned) is None
-    assert unscanned == ["big.pkl"], "an over-cap member must be named, not dropped"
+    assert _read_member(lambda: io.BytesIO(b"x" * 8), "small.pkl") == (_pd._MEMBER, b"x" * 8, [])
+    kind, (label, zip_body), findings = _read_member(lambda: io.BytesIO(b"x" * 64), "big.pkl")
+    assert (kind, label, zip_body) == (_pd._PARSED, "pickle_malformed", None)
+    assert [f.rule_id for f in findings] == ["pickle.opcode.parse_error"]
+    gz = b"\x1f\x8b\x08" + b"\x00" * 61
+    assert _read_member(lambda: io.BytesIO(gz), "big.gz") == (_pd._OVER_CAP, None, [])
 
 
 def test_an_unscanned_member_becomes_a_high_finding(tmp_path, monkeypatch):
-    """A member the reader refused must surface as a gate-blocking finding."""
-    real = _pd._decompress_layer
-
-    def fake(data, fmt, unscanned=None):
-        result = real(data, fmt, unscanned)
-        if fmt == "zip" and unscanned is not None:
-            unscanned.append("pretend-oversize.pkl")
-        return result
-
-    monkeypatch.setattr(_pd, "_decompress_layer", fake)
+    """A container member over the cap must surface as a gate-blocking
+    finding, with the member's name. (A member over the cap that may be a
+    pickle is parsed whole, see test_over_cap_pickle_member_is_parsed_whole.)"""
+    monkeypatch.setattr(_pd, "_MAX_EXTRACTED_BYTES", 4096)
 
     p = tmp_path / "ordinary.zip"
     buf = io.BytesIO()
+    noise = random.Random(5).randbytes(8192)
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
         zf.writestr("config.json", b"{}")
+        zf.writestr("data.pkl", b"N.")
+        zf.writestr("pretend-oversize.pkl.gz", gzip.compress(_malicious_pickle() + noise))
     p.write_bytes(buf.getvalue())
 
     report = scan_pickle_deep(p)
     unscanned = [f for f in report.findings
                  if f.rule_id == "pickle.archive_member_unscanned"]
     assert unscanned, f"no unscanned-member finding, got {_rule_ids(report)}"
-    assert "pretend-oversize.pkl" in unscanned[0].location
+    assert "pretend-oversize.pkl.gz" in unscanned[0].location
     assert unscanned[0].severity == "HIGH", (
         "below HIGH it sits under the CLI's default floor and the gate passes"
     )
+
+
+def test_over_cap_pickle_member_is_parsed_whole(tmp_path, monkeypatch):
+    """A member over the cap that may be a pickle is parsed as it is read,
+    to its end, so its import is named, as it is under the cap."""
+    monkeypatch.setattr(_pd, "_MAX_EXTRACTED_BYTES", 4096)
+    p = tmp_path / "over.zip"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        zf.writestr("data.pkl", b"N.")
+        zf.writestr("pretend-oversize.pkl", _malicious_pickle() + b"\0" * 8192)
+    p.write_bytes(buf.getvalue())
+    report = scan_pickle_deep(p)
+    assert ("pickle.opcode.stack_global_unsafe", "/<zip>/pretend-oversize.pkl") in {
+        (f.rule_id, f.location.split(":", 1)[0]) for f in report.findings}, _rule_ids(report)
 
 
 # ─── Guards: the fix must not flag ordinary archives ───────────────────────

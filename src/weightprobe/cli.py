@@ -269,16 +269,28 @@ def _cmd_pickle_deep(args: argparse.Namespace) -> int:
             verdict = "CLEAN ✓"
         print(f"weightprobe-pickle-deep-v1 {verdict}  ({report.file_path})")
         print(f"  detected format: {report.detected_format}")
-        print(f"  layers walked:   {len(report.layers_walked)}  "
-              f"{' → '.join(report.layers_walked) if report.layers_walked else '(none)'}")
+        not_listed = (f" (and {report.n_layers_not_listed} more, not listed)"
+                      if report.n_layers_not_listed else "")
+        print(f"  layers walked:   {len(report.layers_walked) + report.n_layers_not_listed}  "
+              f"{' → '.join(report.layers_walked) if report.layers_walked else '(none)'}"
+              f"{not_listed}")
         print(f"  pickle streams scanned: {report.pickle_streams_scanned}")
+        print(f"  storage members skipped: {report.n_members_skipped_storage}")
+        if report.n_members_not_data:
+            print(f"  entries with no data (directories, links, devices): "
+                  f"{report.n_members_not_data}")
+        listed = " listed" if report.n_findings_not_listed else ""
         print(f"  findings: {report.n_findings} total "
               f"({sum(1 for f in report.findings if f.severity == 'HIGH')} HIGH / "
               f"{sum(1 for f in report.findings if f.severity == 'MEDIUM')} MEDIUM / "
-              f"{sum(1 for f in report.findings if f.severity == 'LOW')} LOW)")
+              f"{sum(1 for f in report.findings if f.severity == 'LOW')} LOW{listed})")
         for f in flagged:
             print(f"  [{f.severity}] {f.rule_id}  {f.location}")
             print(f"      {f.reason}")
+        if report.n_findings_not_listed:
+            by_rule = ", ".join(f"{rule} {n}" for rule, n in report.findings_not_listed.items())
+            print(f"  findings not listed: {report.n_findings_not_listed}, repeats of "
+                  f"rules listed above ({by_rule})")
     return 1 if fail else 0
 
 
@@ -904,27 +916,75 @@ def build_parser() -> argparse.ArgumentParser:
     from weightprobe import pickle_deep as _pickle_deep
     pd = sub.add_parser("pickle-deep",
         help="Multi-format pickle opcode scanner. Catches the nullifAI bypass "
-             "class (pickles in 7z, gzip, bz2, xz, tar, zip) that evade "
+             "class (pickles in 7z, gzip, bz2, xz, zstd, tar, zip) that evade "
              "HuggingFace's default picklescan. Allow-list-based opcode "
              "analysis: any GLOBAL/STACK_GLOBAL/INST/OBJ targeting a module "
              "not on the safe-list is flagged HIGH.",
         description=(
-            "Scan a pickle file, raw or wrapped in gzip, bzip2, xz, 7z, zip or "
-            "tar, for imports outside a safe allow-list. Pickle protocols 0 to "
+            "Scan a pickle file, raw or wrapped in gzip, bzip2, xz, zstd "
+            "(Python 3.14), 7z, zip or tar, for imports outside a safe "
+            "allow-list. Pickle protocols 0 to "
             "5 are recognised, including protocol 0 and 1 streams, which have "
-            "no header. Nothing is unpickled. Content that could not be "
+            "no header. Nothing is unpickled. The scan fails closed: it is "
+            "clean only when every byte a modelled loader could run was "
+            "walked. Content that could not be "
             "scanned is reported HIGH, so it blocks the default gate: input "
             "that is neither a known container nor a pickle stream, a stream "
             "that does not parse, a layer that does not decompress, an empty "
             "archive or one with no pickle stream in it, an archive member "
-            f"over the {_pickle_deep._MAX_EXTRACTED_BYTES // (1024 * 1024)} MB "
-            "member cap, a gzip, bzip2 or xz layer that decompresses to more "
-            f"than {_pickle_deep._MAX_STREAM_BYTES // (1024 * 1024)} MB, and "
-            f"layers nested deeper than {_pickle_deep._MAX_DEPTH}. "
+            "that is a container and is over the "
+            f"{_pickle_deep._MAX_EXTRACTED_BYTES // (1024 * 1024)} MB "
+            "member cap, a gzip, bzip2, xz or zstd layer that decompresses "
+            f"to more than {_pickle_deep._MAX_STREAM_BYTES // (1024 * 1024)} "
+            f"MB, and layers nested deeper than {_pickle_deep._MAX_DEPTH}. "
+            "So is an archive of more than "
+            f"{_pickle_deep._MAX_ARCHIVE_MEMBERS:,} entries, counted over "
+            "every zip open at once when they are nested "
+            "(pickle.archive_too_many_members), which is not unpacked. "
+            "Every file is walked as a pickle and as every container it is "
+            "valid as, such as a gzip stream that is also a plain tar, and "
+            "as a zip when zipfile would open it behind a prefix. A tar is "
+            "recognised by its header checksum as well as its magic. "
+            "A file or member that holds pickle after pickle is parsed "
+            "pickle by pickle, as a repeated pickle.load reads it, until "
+            "one fails. Past a "
+            f"{_pickle_deep._STREAM_PARSE_BUDGET // (1024 * 1024)} MB work "
+            "budget for the pickles after the first, the rest is reported "
+            "as not scanned, and past "
+            f"{_pickle_deep._MAX_SCAN_OPCODES:,} opcodes in all, each "
+            f"archive entry costing {_pickle_deep._MEMBER_CHARGE}, the scan "
+            "stops (pickle.scan_budget_exceeded). A FRAME that runs past "
+            "its STOP is HIGH (pickle.opcode.frame_past_stop), and so is an "
+            "opcode that runs past the end of its FRAME "
+            "(pickle.opcode.frame_cut). An .npy whose dtype may hold "
+            "objects is scanned from the end of its header, as "
+            "np.load(allow_pickle=True) unpickles it, and a tar's storages "
+            "and tensors members are also read in torch's legacy layout. "
+            "An .npy of a dtype that holds no object is storage only when "
+            "its dtype is a plain number, bytes, string, void or datetime "
+            "type of a size numpy gives it, and its data is exactly shape "
+            "times item size bytes (pickle.npy_not_storage). Every archive "
+            "entry is read in order, never through a file name, and a 7z "
+            "link or an entry of a type extractors disagree on is HIGH. "
+            "The member cap applies to each member, not to the archive: a "
+            "zip, tar or 7z file is read member by member, so archives of "
+            "any size are scanned. A member that is not a container is "
+            "parsed to its end as it is read, under the cap and over it. "
+            "Members whose content shows they are tensor storage, not a "
+            "pickle or a container, are read through to check them, then "
+            "skipped and counted (storage members skipped). A member is "
+            "storage when its first pickle fails to parse before reaching "
+            "STOP or naming an import. A name never "
+            "makes a member storage. A pickle stream lists at most "
+            f"{_pickle_deep._MAX_FINDINGS_PER_STREAM} findings and a scan at most "
+            f"{_pickle_deep._MAX_FINDINGS_PER_SCAN}, plus the first of every "
+            "other rule. The rest are counted (findings not listed), and the "
+            "exit code is the same as with every finding listed. "
             "Exit 0 clean, 1 flagged at or above --severity, 2 could not "
             "read the file."))
     pd.add_argument("file", type=Path,
-                    help="Pickle file to scan (any extension; format detected by magic bytes).")
+                    help="Pickle file to scan, with any extension. The format is "
+                         "detected from the content.")
     pd.add_argument("--severity", choices=["LOW", "MEDIUM", "HIGH"], default="HIGH",
                     help="Minimum severity to flag (default HIGH).")
     pd.add_argument("--json", action="store_true", help=_JSON_HELP)

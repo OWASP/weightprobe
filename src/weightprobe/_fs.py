@@ -22,6 +22,7 @@ never hides one.
 from __future__ import annotations
 
 import errno
+import io
 import json
 import os
 import stat
@@ -353,15 +354,9 @@ _OPEN_FLAGS = (
 )
 
 
-def read_bytes(path: PathLike) -> bytes:
-    """The whole file as bytes.
-
-    Only a regular file is read (a symlink to one is followed). A fifo, a
-    socket, a device or a directory raises CouldNotRead without blocking, as
-    does a file that cannot be opened or read and a name no file can have.
-    The check and the read use one descriptor, so the file cannot be swapped
-    for something else between them.
-    """
+def _open_regular(path: PathLike) -> int:
+    """A descriptor for `path`, checked to be a regular file. The caller
+    closes it. Raises CouldNotRead as `read_bytes` does."""
     try:
         fd = os.open(path, _OPEN_FLAGS)
     except OSError as exc:
@@ -380,6 +375,114 @@ def read_bytes(path: PathLike) -> bytes:
             raise CouldNotRead(f"cannot read {os.fspath(path)}: is a directory")
         if not stat.S_ISREG(mode):
             raise CouldNotRead(f"cannot read {os.fspath(path)}: not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+class _CheckedRaw(io.RawIOBase):
+    """A read-only raw file whose read errors raise CouldNotRead.
+
+    A file opened with `open_binary` is read piece by piece by archive
+    readers (zipfile, tarfile, gzip) that catch OSError and report it as a
+    malformed archive. An I/O error on the file itself is not a property of
+    the archive, so it is raised as CouldNotRead, which none of them catch.
+    """
+
+    def __init__(self, fd: int, shown: str):
+        super().__init__()
+        self._fd = fd
+        self._shown = shown
+
+    def _error(self, exc: OSError) -> CouldNotRead:
+        return CouldNotRead(f"cannot read {self._shown}: {_reason(exc)}")
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        try:
+            if hasattr(os, "readv"):
+                return os.readv(self._fd, [buffer])
+            return self._read_into(buffer)
+        except OSError as exc:
+            raise self._error(exc) from exc
+
+    def readall(self) -> bytes:
+        # RawIOBase.readall reads in small pieces and joins them, which
+        # holds the file twice. FileIO sizes one buffer from fstat.
+        try:
+            with io.FileIO(self._fd, "rb", closefd=False) as f:
+                return f.readall()
+        except OSError as exc:
+            raise self._error(exc) from exc
+
+    def _read_into(self, buffer) -> int:
+        data = os.read(self._fd, len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        # Not translated: archive readers seek to probe a file (zipfile
+        # seeks before the start of a short file and expects OSError), and
+        # a seek on a regular file touches no data.
+        return os.lseek(self._fd, offset, whence)
+
+    def tell(self) -> int:
+        return self.seek(0, os.SEEK_CUR)
+
+    def close(self) -> None:
+        if not self.closed:
+            try:
+                os.close(self._fd)
+            finally:
+                super().close()
+
+
+def open_binary(path: PathLike) -> io.BufferedReader:
+    """The file opened for reading in binary, buffered and seekable.
+
+    For a file too large to read whole. The same checks as `read_bytes`
+    apply when it is opened: only a regular file, never blocking on a fifo.
+    A later read error raises CouldNotRead naming the path. Use it as
+    a context manager so the descriptor is closed.
+    """
+    raw = _CheckedRaw(_open_regular(path), os.fspath(path))
+    try:
+        return io.BufferedReader(raw, buffer_size=1 << 16)
+    except BaseException:
+        raw.close()
+        raise
+
+
+def read_all(fh: io.BufferedReader) -> bytes:
+    """The whole file behind `fh`, a reader from `open_binary`, from its
+    start, whatever has been read from it so far.
+
+    Read past the buffer in one allocation the size of the file, so the
+    file is held in memory once, as `read_bytes` holds it. A read error
+    raises CouldNotRead. Do not read from `fh` afterwards.
+    """
+    raw = fh.raw
+    raw.seek(0)
+    return raw.readall()
+
+
+def read_bytes(path: PathLike) -> bytes:
+    """The whole file as bytes.
+
+    Only a regular file is read (a symlink to one is followed). A fifo, a
+    socket, a device or a directory raises CouldNotRead without blocking, as
+    does a file that cannot be opened or read and a name no file can have.
+    The check and the read use one descriptor, so the file cannot be swapped
+    for something else between them.
+    """
+    fd = _open_regular(path)
+    try:
         try:
             # closefd=False: the descriptor is closed below in every case.
             with os.fdopen(fd, "rb", closefd=False) as fh:
@@ -439,6 +542,8 @@ __all__ = [
     "safetensors_files",
     "list_dir",
     "read_bytes",
+    "open_binary",
+    "read_all",
     "read_text_utf8",
     "read_json",
     "MAX_VIA_SYMLINK_DIR",

@@ -632,18 +632,34 @@ def test_guard_torch_like_zip_with_one_benign_data_pkl_is_clean(tmp_path):
     assert report.pickle_streams_scanned == 1
 
 
-def test_guard_npz_and_source_members_are_not_flagged(tmp_path):
+def test_guard_npz_members_are_not_flagged(tmp_path):
     """An .npy member starts with byte 0x93, which is the STACK_GLOBAL
-    opcode, and Python source starts with words like 'class' or 'import',
-    which are the GLOBAL and INST opcodes. None of them names an import the
-    way a pickle does, so none is flagged."""
-    npy = b"\x93NUMPY\x01\x00v\x00{'descr': '<f4', 'fortran_order': False, 'shape': (4,), }" + b" " * 30 + b"\n" + b"\x00" * 16
+    opcode, over an empty stack: the unpickler fails before it imports."""
+    # A header of the length it declares (118 bytes), as np.save writes it.
+    # Round 6 reads .npy headers as np.load does, and one that runs into
+    # the data does not parse (HIGH pickle.npy_header_unparsed).
+    text = b"{'descr': '<f4', 'fortran_order': False, 'shape': (4,), }".ljust(117) + b"\n"
+    npy = b"\x93NUMPY\x01\x00v\x00" + text + b"\x00" * 16
     members = [("data.pkl", pickle.dumps(_BENIGN, protocol=4)),
-               ("weights.npy", npy),
+               ("weights.npy", npy)]
+    report = scan_pickle_deep(_write(tmp_path, "mixed.zip", _zip(members)))
+    assert report.findings == [], report.to_dict()
+
+
+def test_source_members_that_parse_as_an_import_are_flagged(tmp_path):
+    """Python source starts with words like 'class' or 'import', which are
+    the GLOBAL and INST opcodes. find_class imports the module before it
+    looks at the name, and a module whose name is not an identifier is
+    still a file name on sys.path, so such a member is no longer cleared
+    (S1 of the fail-closed round). This is a known false positive for
+    archives that carry source, such as TorchScript."""
+    members = [("data.pkl", pickle.dumps(_BENIGN, protocol=4)),
                ("code/model.py", b"import torch\nclass Model:\n    pass\n"),
                ("code/util.py", b"class Helper:\n    x = 1\n")]
     report = scan_pickle_deep(_write(tmp_path, "mixed.zip", _zip(members)))
-    assert report.findings == [], report.to_dict()
+    at = {(f.rule_id, f.location) for f in _high(report)}
+    assert ("pickle.opcode.inst_obj_unsafe", "/<zip>/code/model.py:opcode_pos=0") in at, at
+    assert ("pickle.opcode.global_unsafe", "/<zip>/code/util.py:opcode_pos=0") in at, at
 
 
 def test_tar_whose_header_is_a_pickle_without_stop_is_flagged(tmp_path):
@@ -729,16 +745,18 @@ def test_guard_memo_keys_below_the_bound_stay_exact(tmp_path, monkeypatch):
 
 # ─── Second review round: leading pickles and state the model forgot ───────
 
-def test_guard_zip_whose_stored_text_parses_as_a_global_is_not_flagged(tmp_path):
+def test_zip_whose_stored_text_parses_as_a_global_is_flagged(tmp_path):
     """Read as opcodes, a zip starts with PERSID ('P' of 'PK'), which reads up
     to the first newline, here inside a stored text member. What follows can
-    parse as a GLOBAL. pickle.load stops at the PERSID, because a plain
-    unpickler has no persistent_load, so no leading pickle of a zip can run
-    an import. Only a tar header, which starts with the member name, can."""
+    parse as a GLOBAL. A plain pickle.load stops at the PERSID, but an
+    unpickler with a persistent_load (torch's own) reads on, and the pickle
+    view of every container is walked (B5 of the fail-closed round), so the
+    import in its leading pickle is reported."""
     data = _zip([("notes.txt", b"a\nclass\nfoo\n"),
                  ("data.pkl", pickle.dumps(_BENIGN, protocol=2))])
     report = scan_pickle_deep(_write(tmp_path, "text-first.zip", data))
-    assert report.findings == [], report.to_dict()
+    assert ("pickle.opcode.global_unsafe", "<leading pickle>") in {
+        (f.rule_id, f.location.split(":", 1)[0]) for f in report.findings}, report.to_dict()
     assert report.pickle_streams_scanned == 1
 
 
@@ -780,7 +798,8 @@ def test_truncated_member_whose_names_fell_off_the_model_stack_is_flagged(tmp_pa
 
 def test_guard_stack_global_on_an_empty_stack_names_nothing(tmp_path):
     """A STACK_GLOBAL with nothing under it fails in the unpickler before any
-    import. An .npy member starts with that byte, so it must stay unknown
-    when the model has forgotten nothing."""
-    report = scan_pickle_deep(_write(tmp_path, "npy-like.zip", _mixed_zip(b"\x93NUMPY\x01\x00")))
+    import. An .npy member starts with that byte, so a member that does
+    must stay unknown when the model has forgotten nothing. (A cut .npy
+    header is HIGH since round 7, see test_pickle_deep_round7.py.)"""
+    report = scan_pickle_deep(_write(tmp_path, "npy-like.zip", _mixed_zip(b"\x93NUMPZ\x01\x00")))
     assert report.findings == [], report.to_dict()
