@@ -18,11 +18,11 @@ It also signs model directories with OpenSSF-style ed25519 manifests and emits O
 
 ## Status
 
-The latest release is **0.5.0** (2026-12-24), the first from the OWASP repository. Releases are published to [PyPI](https://pypi.org/project/weightprobe/) by this repository's release workflow. Releases will be archived on Zenodo. The project is an OWASP Incubator project: see [owasp.org/projects/weightprobe](https://owasp.org/projects/weightprobe).
+The latest release is **0.5.0** (2026-12-28), the first from the OWASP repository. Releases are published to [PyPI](https://pypi.org/project/weightprobe/) by this repository's release workflow. Releases will be archived on Zenodo. The project is an OWASP Incubator project: see [owasp.org/projects/weightprobe](https://owasp.org/projects/weightprobe).
 
 ## What's changed since 0.3
 
-**0.5.0 (2026-12-24)**
+**0.5.0 (2026-12-28)**
 
 - weightprobe moved to [OWASP/weightprobe](https://github.com/OWASP/weightprobe). The old repository, bdas-sec/weightprobe, is archived.
 - `spectral` and `diff-base` no longer need mlx. Both used it only to read tensor values, so they crashed on Linux and Windows. They now read values with numpy on every platform. Scores are unchanged: values are bit-identical to the old mlx path on the 21 calibration adapters and the Llama-3.2-3B base model.
