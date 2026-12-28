@@ -248,11 +248,13 @@ it names, and each fix was reviewed independently before it was committed.
   files). One member at a time is held in memory, once: a member read up
   to the 256 MiB cap peaked at about 300 MiB, zip or tar. A member whose
   content shows it is tensor storage is skipped and is not a finding. A
-  member that is not a container is parsed to its end as it is read, under
-  the cap and over it, keeping nothing, so the same bytes get the same
-  answer. It is storage when its first pickle fails to parse before
-  reaching a STOP or naming an import. The name of a member can make it a
-  pickle, never storage. Storage is
+  member that is not a container is parsed as it is read, pickle after
+  pickle until one fails, under the cap and over it, keeping nothing, so
+  the same bytes get the same answer. It is storage when its first pickle
+  fails to parse before reaching a STOP or naming an import, and a pickle
+  placed after such bytes is not scanned, since every modelled loader
+  fails at the same place. The name of a member can make it a pickle,
+  never storage. Storage is
   read to its end in 1 MiB pieces and discarded, so a bad CRC-32 or a
   broken deflate stream inside it is still HIGH
   `pickle.decompress_failed.zip` (this cost 0.07 s more on a 600 MiB zip in
@@ -323,8 +325,8 @@ it names, and each fix was reviewed independently before it was committed.
 - **`pickle-deep` did not scan a member over the cap that may be a
   pickle.** `pickle.dumps(1, protocol=2)`, the canary, then 300 MiB of
   zeros gave only `pickle.archive_member_unscanned`. Every member that is
-  not a container is now parsed to its end as it is read, so the import is
-  reported and a benign member is clean, as under the cap.
+  not a container is now parsed as it is read, under the cap as over it,
+  so the import is reported and a benign member is clean.
 - **`pickle-deep` skipped tar entries of a type tarfile does not know.**
   `tarfile.extractfile` reads an entry of type `Z` as a regular file, but
   only regular files were scanned, so the canary beside a benign member was
