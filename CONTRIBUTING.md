@@ -181,6 +181,56 @@ the repository was enabled, and we have not tested it, so treat that as unknown.
 Enabling first is safe under either answer and costs nothing, whereas enabling
 afterwards may need a throwaway version bump to trigger an archive.
 
+### Steps
+
+1. Set the version in `pyproject.toml`, `CITATION.cff` and `.zenodo.json`,
+   move the `Unreleased` CHANGELOG entries under `## [X.Y.Z] - YYYY-MM-DD`,
+   and set `date-released` in `CITATION.cff` to the same date. Then check
+   that they agree:
+
+   ```bash
+   python .github/scripts/ci_check.py versions vX.Y.Z
+   ```
+
+   It exits `0` when every file names the same version and date and the tag
+   matches, and `1` naming the file that does not.
+2. Write `RELEASE_NOTES_vX.Y.Z.md`: what a user must do before upgrading,
+   then what changed and the known limits.
+3. Merge to `main` with the test workflow green.
+4. Dry run: start the release workflow by hand (Actions, "Release", "Run
+   workflow") on `main`. It builds, checks and tests the wheel, then
+   uploads to TestPyPI. Install it from there in a clean environment:
+
+   ```bash
+   pip install --index-url https://test.pypi.org/simple/ \
+     --extra-index-url https://pypi.org/simple/ weightprobe==X.Y.Z
+   weightprobe --version
+   ```
+
+5. Tag the merge commit and push the tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "weightprobe X.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+   The workflow runs the same checks on the tag, fails if the tag does not
+   match the three version files, and waits for a maintainer to approve the
+   `pypi` environment before it uploads.
+6. Create the GitHub release from the tag, with the release notes as its
+   body. Zenodo archives it from there.
+
+### One-time setup
+
+- On PyPI and on TestPyPI, add a trusted publisher for the project:
+  owner `OWASP`, repository `weightprobe`, workflow `release.yml`, and
+  environment `pypi` (PyPI) or `testpypi` (TestPyPI). The workflow then
+  uploads with a short-lived OIDC token, so no API token is stored in the
+  repository.
+- In the repository settings, create the `pypi` and `testpypi`
+  environments. Give `pypi` required reviewers and limit it to `v*` tags, so
+  an upload to PyPI always needs a maintainer's approval.
+
 ## Pull requests
 
 - Keep each pull request to one change.
