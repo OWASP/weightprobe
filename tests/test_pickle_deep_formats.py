@@ -483,11 +483,19 @@ def test_probe_ignores_stack_global_over_non_names():
 # Every sample is assembled from opcode bytes and imports only the fictional
 # wp_qa_canary module. Nothing is unpickled.
 
+# A fixed member time. writestr with a bare name stamps the current time into
+# each local header, and at some seconds of the day (10:32:20 is one) the DOS
+# time word holds 0x0A. Read as opcodes that newline ends the leading PERSID
+# early, which made test_zip_whose_stored_text_parses_as_a_global_is_flagged
+# fail in about 1% of runs. 1 January 2020 00:00:00 encodes as 0x0000, 0x5021.
+_ZIP_TIME = (2020, 1, 1, 0, 0, 0)
+
+
 def _zip(members) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
         for name, data in members:
-            zf.writestr(name, data)
+            zf.writestr(zipfile.ZipInfo(name, date_time=_ZIP_TIME), data)
     return buf.getvalue()
 
 
