@@ -44,6 +44,7 @@ def _tensor_fp(score: float) -> SimpleNamespace:
         n_tensors_flagged=0, n_tensors_analyzed=10, n_tensors_skipped=0,
         n_tensors_total=10, layout_violations=[], payload_classes={},
         per_tensor=[], n_tensors_undecodable=0, tensors_undecodable=[],
+        quantized_layout=False, quantized_layout_evidence=[],
         to_dict=lambda: {"aggregate_suspicion": score, "per_tensor": []},
     )
 
@@ -63,8 +64,13 @@ SMOKE_SCAN_SCORE = 0.111
 # above the clean band of 0.215-0.248.
 RANK4_SPECTRAL_SCORE = 0.627
 
-# The rank-1, 21 KB Qwen adapter: inside the clean band. No threshold can
-# catch this without false positives; it is payload-shape's job.
+# The rank-1, 21 KB Qwen adapter beside its base weights: inside the clean
+# band. Its tensors are N x 1 and 1 x N, too small to score, so spectral
+# skips them, and 0.220 is the score of the Qwen base model's own tensors
+# (the phase-4 matrix measured the clean base at the same 0.220). No
+# threshold can catch this without false positives, it is payload-shape's
+# job. A directory holding nothing but the adapter has no tensor to score
+# and exits 2 (test_spectral_rank1_adapter_names_the_tensors).
 RANK1_SPECTRAL_SCORE = 0.220
 CLEAN_SPECTRAL_MAX = 0.248
 
@@ -106,9 +112,10 @@ def test_spectral_clean_band_passes(monkeypatch, dirs):
 
 
 def test_spectral_rank1_is_a_documented_miss(monkeypatch, dirs):
-    """Not a bug to fix: the rank-1 score sits inside the clean band, so any
-    threshold low enough to catch it would flag clean models too. Pinned so
-    nobody 'fixes' it by lowering the default into the clean band."""
+    """Not a bug to fix: the rank-1 adapter's model directory scores inside
+    the clean band, so any threshold low enough to catch it would flag clean
+    models too. Pinned so nobody 'fixes' it by lowering the default into the
+    clean band."""
     t, _ = dirs
     monkeypatch.setattr(cli, "compute_spectral_fingerprint",
                         lambda *a, **k: _tensor_fp(RANK1_SPECTRAL_SCORE))

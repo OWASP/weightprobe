@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from weightprobe.errors import CouldNotRead
 from weightprobe.mcp import (
     McpFinding, McpReport,
     canonical_manifest_hash, classify_tool_definition, scan_mcp_manifest,
@@ -577,12 +578,13 @@ def test_scan_directory_input_resolves_to_mcp_json(tmp_path: Path):
 
 
 def test_scan_raises_on_missing_manifest(tmp_path: Path):
-    with pytest.raises(FileNotFoundError):
+    # CouldNotRead makes the CLI exit 2: the check could not run.
+    with pytest.raises(CouldNotRead):
         scan_mcp_manifest(tmp_path / "does_not_exist.json")
 
 
 def test_scan_raises_on_invalid_json(tmp_path: Path):
     p = tmp_path / "mcp.json"
-    p.write_text("{not json")
-    with pytest.raises(ValueError):
+    p.write_text("{not json", encoding="utf-8")
+    with pytest.raises(CouldNotRead, match="not valid JSON"):
         scan_mcp_manifest(p)

@@ -1,0 +1,166 @@
+name: Release
+
+# A pushed v* tag builds the sdist and wheel, checks that every version file
+# agrees with the tag, tests the built wheel on Linux and macOS, and, once a
+# maintainer approves the pypi environment, uploads to PyPI with Trusted
+# Publishing. A manual run does the same from the chosen branch and uploads
+# to TestPyPI instead, as a dry run. No API token is stored anywhere: the
+# upload jobs get a short-lived OIDC token, and each uploaded file carries a
+# PEP 740 attestation. See CONTRIBUTING.md, "Cutting a release".
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build and check versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # On a tag, the tag must be v followed by the version every file names.
+      # A manual run checks the files agree with each other.
+      - name: Check pyproject, CITATION, .zenodo and CHANGELOG agree
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            python .github/scripts/ci_check.py versions "$REF_NAME"
+          else
+            python .github/scripts/ci_check.py versions
+          fi
+
+      - name: Build the sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check --strict dist/*
+          ls -l dist
+
+      - name: Check there is one sdist and one wheel
+        run: |
+          test "$(ls dist/*.whl | wc -l)" -eq 1
+          test "$(ls dist/*.tar.gz | wc -l)" -eq 1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  test-wheel:
+    name: built wheel / ${{ matrix.os }} / Python ${{ matrix.python }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: macos-latest, python: "3.12" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+
+      # The exact files that will be uploaded, in a fresh venv with base
+      # dependencies only, and the source tree moved away so the tests
+      # cannot import it.
+      - name: Install the built wheel into a clean venv
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-env"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install dist/*.whl pytest
+          echo "$RUNNER_TEMP/wheel-env/bin" >> "$GITHUB_PATH"
+
+      - name: Check the installed package is the one under test
+        run: |
+          prefix=$(python -c 'import sys; print(sys.prefix)')
+          echo "python is $(command -v python), prefix $prefix"
+          test "$prefix" = "$RUNNER_TEMP/wheel-env"
+          python .github/scripts/ci_check.py env "dev"
+          python .github/scripts/ci_check.py installed
+
+      - name: Run the tests against the installed wheel
+        run: |
+          mv src src.not-under-test
+          python -m pytest -rs --junitxml=junit.xml
+
+      - name: Check no test was skipped for an extra this job installed
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/ci_check.py skips "dev" junit.xml
+
+  publish-pypi:
+    name: upload to PyPI
+    needs: [build, test-wheel]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Required reviewers on this environment are the approval step.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/weightprobe/
+    permissions:
+      id-token: write  # OIDC token for trusted publishing and PEP 740 attestations
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0
+        with:
+          attestations: true
+
+  publish-testpypi:
+    name: upload to TestPyPI
+    needs: [build, test-wheel]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/weightprobe/
+    permissions:
+      id-token: write  # OIDC token for trusted publishing and PEP 740 attestations
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          attestations: true
+          # A second dry run of one version would otherwise fail on files
+          # TestPyPI already has. PyPI keeps the default and fails.
+          skip-existing: true

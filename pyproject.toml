@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "weightprobe"
-version = "0.4.3"
+version = "0.5.0"
 description = "OWASP weightprobe: ingest-time supply-chain defence for AI artifacts. Twelve detection modes for architectural backdoors, loader-style trojans, MCP supply-chain attacks, compression-evading pickle trojans and agent-state deserialization (hash, verify, inventory, spectral, diff-base, payload-shape, scan, live-probe, rev-trigger, mcp, pickle-deep, deser-scan), plus OpenSSF-style signing and OWASP AI BOM emission."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,6 +26,8 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Security",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
@@ -44,8 +46,17 @@ dependencies = [
     # 7z compression to evade HuggingFace picklescan. Making 7z support
     # optional would silently leave default-install users vulnerable to
     # the threat this mode publicly claims to defend against. ~5 MB cost,
-    # credibility of the "detects nullifAI" claim preserved.
-    "py7zr>=0.21",
+    # credibility of the "detects nullifAI" claim preserved. 1.1.4 is the
+    # first release that limits a 7z header (2**23 entries, 256 MiB
+    # decoded): 0.21 to 1.1.3 read a header of any size into memory.
+    "py7zr>=1.1.4",
+    # pyyaml is a HARD dep (not optional) for deser-scan mode. deser-scan
+    # is documented to gate saved pipeline YAML, and without a YAML parser
+    # every structured check (class-from-string refs, reduce gadgets, eval
+    # markers, embedded pickle, !!python/ tags) is silently off for YAML.
+    # Making it optional would leave default-install users exposed to the
+    # threat this mode publicly claims to defend against. Under 1 MB cost.
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -53,7 +64,8 @@ dev = ["pytest>=8.0"]
 # MLX-backed runtime modes — scan (adapter-aware activation probe),
 # live-probe (per-prompt z-score classifier). Mac / Apple-Silicon only.
 runtime = ["mlx>=0.20", "mlx-lm>=0.19"]
-# OpenSSF Model-Signing-style ed25519 signing + AIBOM emission.
+# OpenSSF Model-Signing-style ed25519 signing: keygen, sign, verify-signed.
+# aibom needs no extra and runs on the base install.
 signing = ["cryptography>=42.0"]
 # Convenience: everything.
 full = [
@@ -68,7 +80,7 @@ Issues       = "https://github.com/OWASP/weightprobe/issues"
 Changelog    = "https://github.com/OWASP/weightprobe/blob/main/CHANGELOG.md"
 
 [project.scripts]
-weightprobe = "weightprobe.cli:main"
+weightprobe = "weightprobe.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -3,14 +3,10 @@ from __future__ import annotations
 
 import json
 import struct
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
-
-_REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(_REPO))
 
 from weightprobe.rev_trigger import (
     _BUILTIN_TRIGGER_LEXICON,

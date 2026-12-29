@@ -1,15 +1,16 @@
 {
   "upload_type": "software",
-  "title": "weightprobe: ingest-time supply-chain defence for AI artifacts",
-  "version": "0.4.3",
+  "title": "OWASP weightprobe: ingest-time supply-chain defence for AI artifacts",
+  "version": "0.5.0",
   "license": "apache-2.0",
   "access_right": "open",
   "creators": [
     {
-      "name": "Das, Bodhisattva"
+      "name": "Das, Bodhisattva",
+      "affiliation": "OWASP Foundation"
     }
   ],
-  "description": "<p>An analysis CLI that checks AI artifacts for supply-chain attacks before they are loaded: architectural backdoors in model weights, loader-style trojans, malicious MCP servers, compression-evading pickles and unsafe serialized agent state. Includes model signing and CycloneDX AI BOM output.</p><p>This release corrects two provenance defects in the attestation output itself. Up to 0.4.1 the tool reported its own version as 0.4.0 and embedded that wrong value into signed manifests and the AI BOM; the version is now derived from package metadata rather than kept as a second hardcoded copy. Up to 0.4.2 the AI BOM named an unrelated project as the generating tool's vendor, in the field a consumer reads to correlate tool provenance.</p><p>Versions 0.1.0 through 0.4.0 were released under the MIT License and those releases remain available under MIT. Apache-2.0 applies from 0.4.1 onward.</p>",
+  "description": "<p>An analysis CLI that checks AI artifacts for supply-chain attacks before they are loaded: architectural backdoors in model weights, loader-style trojans, malicious MCP servers, compression-evading pickles and unsafe serialized agent state. Includes model signing and CycloneDX AI BOM output. weightprobe is an OWASP project.</p><p>0.5.0 is the first release from the OWASP repository. The spectral and diff-base modes now run on any platform: they previously needed mlx, which installs only on Apple Silicon, although the base install claimed them. Tensor values are read with numpy and are bit-identical to the old mlx path on the 21 calibration adapters and the Llama-3.2-3B base model, so the calibrated thresholds stand. The four other calibration base models were not re-measured. Tensors numpy cannot decode (FP8) now fail closed.</p><p>Versions 0.1.0 through 0.4.0 were released under the MIT License and those releases remain available under MIT. Apache-2.0 applies from 0.4.1 onward.</p>",
   "keywords": [
     "llm-security",
     "ai-supply-chain",

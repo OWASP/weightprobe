@@ -26,7 +26,7 @@ will not match. Re-baseline any pinned hashes.
 
 ## TL;DR
 
-Six defects, surfaced by an external audit of 0.3.0 and fixed here. Each was
+Six defects, surfaced by the maintainer's audit of 0.3.0 and fixed here (corrected 2026-12-24: this said "an external audit", but the audit was the maintainer's own). Each was
 reproduced against the released code *before* being fixed, because a
 regression test never seen to fail is not a regression test.
 

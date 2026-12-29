@@ -18,9 +18,9 @@ weightprobe is used as a gate in front of model pipelines, so two kinds of
 problem count as security issues:
 
 1. **A vulnerability in weightprobe itself.** For example: code execution,
-   resource exhaustion or a crash when weightprobe reads a crafted artifact;
-   a check that *fails open*, reporting a clean result when it could not
-   actually read or parse its input; or a weakness in `sign` /
+   resource exhaustion or a crash when weightprobe reads a crafted artifact.
+   A check that *fails open*, reporting a clean result when it could not
+   actually read or parse its input. A weakness in `sign` /
    `verify-signed` that lets a tampered artifact verify as valid.
 2. **A detection bypass.** A crafted artifact that a mode is documented to
    catch, but which passes. Because people rely on weightprobe's verdicts, a
@@ -34,8 +34,8 @@ reports. You are welcome to discuss them in a public issue.
 
 | Version | Supported |
 |---|---|
-| 0.4.x | Yes |
-| 0.3.x and earlier | No. Upgrade to 0.4.x: it fixes defects in signing coverage, the structural hash and safetensors header handling |
+| 0.5.x | Yes |
+| 0.4.x and earlier | No. Upgrade to 0.5.x. Nothing 0.4.x users rely on breaks, and 0.3.x and earlier have defects in signing coverage, the structural hash and safetensors header handling |
 
 ## Reporting a vulnerability
 
@@ -50,10 +50,10 @@ Report privately by either of:
 
 Please include:
 
-- the weightprobe version (`pip show weightprobe`), Python version and OS;
-- the mode and exact command you ran, and the output you got;
-- what you expected instead;
-- a minimal reproducer.
+- the weightprobe version (`pip show weightprobe`), Python version and OS
+- the mode and exact command you ran, and the output you got
+- what you expected instead
+- a minimal reproducer
 
 **Keep reproducers inert.** Send the smallest artifact that shows the
 problem, with a harmless payload such as an `echo` of a marker string in place

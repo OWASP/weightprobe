@@ -4,15 +4,603 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+The first release from the OWASP repository. `spectral` and `diff-base` now
+run on any platform, every change is tested on Linux and macOS, and releases
+are uploaded to PyPI with Trusted Publishing. Every mode now follows one
+exit-code contract, and the release closes many ways a tampered artifact
+could pass a gate, or be scored on a measurement that was not actually
+taken. They were found by a pre-release audit of this version and by a
+functional QA sweep of the 0.5.0 build: 539 checks, of which 325 passed,
+205 failed and 9 could not be determined. The fixes are below, and the
+failures kept as documented limits are listed under "Known limits" in the
+README.
+
+### Action required
+
+- **Scripts that read exit code `1` as "error" must read `2`.** Exit `2` now
+  means the check could not complete (a usage error, unreadable or
+  malformed input, a missing extra, an internal error). Exit `1` is left to
+  a completed check that found something, and to `sign` refusing. Before,
+  an error ended in a Python traceback with exit `1`, the same code as a
+  detection.
+- **Expect `pickle-deep` to flag every TorchScript archive, and any
+  archive that carries Python source.** A `torch.jit.save` zip holds its
+  code as `code/*.py` members, and a member whose first word is `class` or
+  `import` parses as a `GLOBAL` or `INST` opcode. Every such opcode is now
+  an import whatever its names, because a module of any name can be
+  imported when a file of that name is on `sys.path` (`class Model(Module):`
+  names the module `lass Model(Module):`, and Python imports a file of that
+  name when one is there). No name or layout is cleared, so TorchScript
+  archives are HIGH. Scan the pickles of such an archive on their own, or
+  accept the finding after review.
+- **Expect `pickle-deep` to flag a plain `pickle.dumps` of a torch tensor or
+  storage, and archives of more than about 320,000 entries.**
+  `torch.storage._load_from_bytes`, which such a pickle names, runs
+  `torch.load` on its argument and is no longer allowed (`torch.save`
+  output does not name it). Each archive entry now costs the scan budget,
+  so an archive of that many entries is HIGH `pickle.scan_budget_exceeded`.
+- **Upgrade `py7zr` to 1.1.4 or later.** It is the first release that
+  limits a 7z header (2**23 entries, 256 MiB decoded). Releases 0.21 to
+  1.1.3, which the old `py7zr>=0.21` pin allowed, read a header of any size
+  into memory. With an older `py7zr`, `pickle-deep` no longer unpacks a 7z
+  and reports it as HIGH `pickle.decompress_failed.7z`.
+- **Re-pin `hash` digests** of directories that have `.safetensors` files
+  in subdirectories, `.safetensors` or `.index.json` names in upper case, or
+  a `dtype` key in `config.json`. Their digests change, because `hash` now
+  sees those files and excludes `dtype` like `torch_dtype`. A flat directory
+  with lowercase names and no `dtype` key keeps its digest, and
+  `tests/test_hash_compat.py` pins that.
+- **Re-sign with `sign`** directories that contain a directory symlink, or a
+  file named `weightprobe-manifest.json` or `weightprobe-manifest.sig` below
+  the top level. `sign` now pins both, so an older manifest of such a
+  directory verifies `INVALID` with `unexpected` files. Also re-sign any
+  directory that gained files after it was signed, and any symlinked
+  directory signed by an earlier version (see Security). The manifest format
+  is unchanged: a manifest of an unchanged flat directory still verifies.
+- **`diff-base` reports any value difference.** A tensor is modified when
+  its values are not exactly equal to the baseline's, and
+  `--cosine-threshold` only labels modified tensors as above or below it. A
+  model that differs from its baseline by small value changes (one edited
+  value, a scaled tensor, a re-save or re-quantisation that changes values)
+  used to print `MATCH` and exit `0`, and now prints `DIFFERENCES FOUND` and
+  exits `1`. Scripts that used the threshold as a tolerance must handle
+  that.
+- **PyYAML is a new hard dependency** (`pyyaml>=6.0`). An environment
+  installed with `--no-deps`, or with vendored dependencies, must add it.
+  Without it, `deser-scan` flags every YAML artifact as
+  `deser.could_not_parse`.
+- **Expect new findings on input earlier versions passed:** archives with no
+  pickle stream, protocol 0 and 1 pickles that import something, MCP
+  manifests with no server, `.git` hooks and command-bearing `.git/config`
+  keys in a model directory, dot-files, `inventory` HIGH findings for more
+  archive and installer formats (`.xz`, `.whl` and others), launchers,
+  notebooks (`.ipynb`), `.wasm`, Java `.class` files and source code such
+  as `.go`, and `inventory` MEDIUM findings for pickle containers such as
+  `.pt` and `.pkl`. Re-run `pickle-deep` over archives cleared by an
+  earlier version.
+- **`spectral` exits 2 on a directory with no tensor it can score,** such as
+  an FP8-only model or a directory holding nothing but the rank-1 adapter of
+  the calibration corpus, where 0.4.3 analysed no tensor and exited 0. A
+  gate that reads 2 as an error blocks it. A model directory with that
+  adapter beside its base weights still exits 0: the adapter's N x 1 and
+  1 x N tensors are skipped, and the directory scores 0.220, the base
+  model's own score.
+
+### Security
+
+- **`verify-signed` passed a directory with files added after signing.** It
+  checked every file the manifest names, but never listed the directory, so
+  a file added beside signed weights (a `loader.py`, a `start.bat`, a second
+  adapter) still verified as `VALID` with exit 0. Edited and deleted files
+  were caught. Any file the manifest does not name is now reported as
+  `unexpected` and makes the verdict `INVALID`, using the same exclusions
+  `sign` uses (`.DS_Store`, `.git`, `.cache`, `__pycache__`,
+  `.ipynb_checkpoints`).
+- **`sign` pinned no files on a symlinked layout, and an empty manifest
+  verified.** Symlinks were skipped, and in a HuggingFace cache snapshot
+  every file is a symlink into `blobs/`. `sign` wrote a manifest listing no
+  files, and `verify-signed` reported `VALID` however the weights behind the
+  links were changed. A symlink to a regular file is now pinned under the
+  link's name, with the hash of the file it points to. `sign` refuses to write
+  a manifest that pins nothing, and `verify-signed` reports a manifest with
+  no files as `INVALID` (`manifest_pins_no_files`). The AI BOM's file
+  inventory, which uses the same listing, also covers symlinked layouts now.
+- **`verify-signed` reported `VALID` while planted bytecode ran in place of a
+  pinned source file.** `sign` deliberately does not pin `.git`, `.cache`,
+  `__pycache__` or `.ipynb_checkpoints`, because that content changes whenever
+  a model is used and pinning it would fail a model that is merely in use. The
+  defect was that `verify-signed` applied the same exclusion, so a file added
+  there was not merely unpinned, it was outside the comparison the fix above
+  introduced. `__pycache__` is not inert: CPython runs a cached `.pyc` whose
+  header records the source's mtime and size without recompiling, so bytecode
+  planted beside a pinned `.py` executes instead of it. Any repository loaded
+  with `trust_remote_code=True` ships exactly that kind of `.py`, and the
+  substitution was reproduced end to end against a `VALID` verdict.
+  `verify-signed` now fails on content a runtime would execute in those
+  directories (`.pyc`, `.pyo`, `.so`, `.dylib`, `.dll`, `.pyd`, and anything
+  under `.git/hooks/`), reporting it as `unpinned_executable`. Inert content
+  there still does not fail a model, but it is now listed in a new
+  `unpinned_paths` diagnostic and printed by the CLI even when the verdict is
+  `VALID`, so no verdict is given on part of a directory without saying it was
+  skipped. This fix leaves the set `sign` pins as it was. The QA fixes
+  below change it for directory symlinks and nested manifest names (see
+  Action required).
+- **`pickle-deep` could be made to report a malicious archive as clean.**
+  Whether an archive member was too large to scan was decided from the size
+  the archive declared (`ZipInfo.file_size`, `TarInfo.size`), both of which
+  come from attacker-controlled headers. Inflating a zip member's
+  central-directory size past the 256 MiB cap made the member be skipped,
+  with no finding of any kind, while its real bytes still read back intact
+  for a loader: a four-byte edit turned a HIGH finding into exit 0. Members
+  are now bounded by the bytes actually read, so no declared size is trusted,
+  and a member that genuinely cannot be scanned is reported as HIGH
+  `pickle.archive_member_unscanned` naming the member. This is the class
+  picklescan was patched for in CVE-2025-10156, CVE-2025-1944 and
+  CVE-2025-1945, where a zip inconsistency makes the scanner return nothing
+  while PyTorch still loads the file.
+- **An archive `pickle-deep` could not read passed a gate.**
+  `pickle.decompress_failed.*` was `LOW`, and the CLI's default `--severity`
+  floor is `HIGH`, so an unreadable archive printed `CLEAN-at-floor` and
+  exited 0. It is now `HIGH`. A check that could not read its input is not a
+  clean result, which this project's security policy treats as a
+  vulnerability in its own right.
+- **`scan` ran unmasked rather than saying it could not build its masks.**
+  The attention-mask construction sat inside `except Exception: pass`, so on
+  any failure the forward pass ran unmasked and every suspicion score was
+  reported against thresholds calibrated on masked activations, with nothing
+  in the output saying so. It now raises `MaskConstructionUnavailable`. On the
+  current mlx_lm the constructor resolves, so this path was dormant and no
+  previously published `scan` number is affected.
+- The `verify-signed` added-file and `sign` symlink defects were found while
+  checking this release's CI gate example. The bytecode, archive-size,
+  unreadable-archive and `scan` mask defects came from a pre-release audit
+  of 0.5.0 using the maintainer's sink-to-source harness. Each has tests that
+  were confirmed to fail on the previous code first, and each was
+  re-verified by an independent reviewer given the method but not the
+  expected result.
+
+### Security: fixes from the pre-release QA sweep
+
+Each fix below has a test that failed on the previous code for the reason
+it names, and each fix was reviewed independently before it was committed.
+
+- **A check that could not complete looked like a detection, or passed.**
+  Every error ended in a Python traceback with exit `1`, the code of a
+  finding, so a gate could not tell a crash from a detection. Five modes
+  reported a directory they could not list as clean, because `Path.glob`
+  and `Path.rglob` swallow `PermissionError`. `cli.main` is now the single
+  error boundary (see Changed), and every mode lists files through
+  `weightprobe._fs`, which raises `CouldNotRead` for a directory or file it
+  cannot read instead of treating it as empty.
+- **`hash` and `verify` did not see weight files in subdirectories or with
+  uppercase names.** An adapter added as `sub/adapter.safetensors` or
+  `ADAPTER.SAFETENSORS` left the digest unchanged, and `verify` printed
+  `MATCH`. Both now find `.safetensors` files and adapters at any depth and
+  in any case. `verify` refuses (exit `2`) a target or baseline with no
+  tensors instead of matching two weightless directories, reads a 64-hex
+  `--baseline` as a digest in either case (an uppercase digest used to
+  mismatch, and a directory of that name could shadow it), and reports a
+  shard-index-only change. An unreadable or unparseable `config.json` or
+  shard index is an error, where it used to be hashed as its exception
+  text, which carried the absolute path. `config.json` is read as UTF-8
+  under every locale.
+- **`inventory` skipped dot-files and matched names by case.** A
+  `.loader.py` or `.payload/stealer.exe` passed. Every file is now
+  classified, case-insensitively, and a file is HIGH whatever its name when
+  it has an executable mode bit or starts with `#!`, ELF, Mach-O or PE
+  magic. Dangling symlinks, symlink loops, fifos and files it cannot open
+  are HIGH. Inside `.git`, only data git never executes is skipped: hooks
+  and a `.git/config` that sets a command-bearing key (`core.fsmonitor`,
+  `core.hooksPath`, filters, credential helpers and others) are HIGH. A
+  directory it cannot list, or one with nothing to classify, exits `2`.
+- **`inventory` rated more executable formats LOW.** Archives and
+  installers (`.xz`, `.bz2`, `.zst`, `.whl`, `.pyz`, `.egg`, `.cab`),
+  launchers (`.command`, `.app`, `.hta`, `.lnk`, `.url`, `.reg`, `.psd1` and
+  others), `.wasm`, notebooks (`.ipynb`), compiled Java classes (`.class`)
+  and source code (`.go`, `.java`, `.kt`, `.swift`, `.cs`, `.tsx`, `.jsx`)
+  are now HIGH. Pickle
+  containers (`.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`, `.joblib`) are now
+  MEDIUM, with a pointer to `pickle-deep`, where they were LOW. The
+  conventional names `pytorch_model*.bin` and `adapter_model.bin` stay
+  allowed.
+- **`diff-base` passed small value edits.** A tensor whose cosine distance
+  stayed under `--cosine-threshold` (default `1e-4`) was not counted as
+  modified, so one changed value, a tensor scaled by a constant, or a
+  rewrite hidden behind one NaN printed `MATCH` and exited `0`. A tensor is
+  now modified when any value differs, compared exactly and across dtypes,
+  and the threshold only labels it. A tensor name stored in more than one
+  file is reported, and two directories with no `.safetensors` file exit
+  `2` instead of matching.
+- **`spectral` and `payload-shape` scored input they could not read.** A
+  NaN or Inf in an adapter matrix hid it from `spectral`, which now lists
+  the tensor as *could not analyse* and exits `1`. `payload-shape` scored
+  truncated, overlapping and unknown-dtype files as clean (`0.000`), and now
+  validates every header and exits `2` naming the file. All three tensor
+  modes read `.safetensors` files at any depth and in any case.
+- **`pickle-deep` missed protocol 0 and 1 pickles.** They have no header
+  byte, so a `GLOBAL` import of `os.system` at protocol 0 was `CLEAN` with
+  exit `0`. Every protocol from 0 to 5 is now scanned, raw and in any
+  container, with argument spellings read the way `pickle.load` reads them,
+  so a spelling `pickletools` rejects can no longer hide an import. Input
+  that was not scanned is now HIGH instead of clean: an unrecognised format
+  (`pickle.unrecognised_input`), an empty archive (`pickle.archive_empty`),
+  an archive with no pickle stream (`pickle.archive_no_pickle`), a stream
+  that does not parse, a corrupt compressed stream (which used to end in a
+  traceback), a truncated archive member that imports something, and
+  nesting past the depth cap (`pickle.recursion_cap`, which was MEDIUM and
+  passed the default floor). A gzip, bzip2 or xz layer that decompresses to
+  more than 1024 MB is HIGH `pickle.stream_over_cap`, a memory bound that
+  also flags a benign single stream of that size. A tar whose header is also
+  a pickle that imports something is scanned, and a `BINGET` that resolved
+  to the wrong memo entry is fixed.
+- **`pickle-deep` blocked ordinary PyTorch files over 256 MiB.** The 256
+  MiB member cap was also applied to each archive as a whole, so a
+  `torch.save` zip of 270 MiB whose every member was under the cap was HIGH
+  `pickle.decompress_failed.zip` with nothing scanned, while a 240 MiB one
+  was clean. For tar the same check came first, so
+  `pickle.archive_member_unscanned` could never fire for a tar member. The
+  cap now applies to each member only. A zip, tar or 7z file is read from
+  disk member by member and never loaded whole: scanning a 600 MiB
+  `torch.save` zip or tar peaked at about 45 MiB of memory, about the same
+  as a 60 MiB one (the previous code peaked at 641 MiB on the 600 MiB
+  files). One member at a time is held in memory, once: a member read up
+  to the 256 MiB cap peaked at about 300 MiB, zip or tar. A member whose
+  content shows it is tensor storage is skipped and is not a finding. A
+  member that is not a container is parsed as it is read, pickle after
+  pickle until one fails, under the cap and over it, keeping nothing, so
+  the same bytes get the same answer. It is storage when its first pickle
+  fails to parse before reaching a STOP or naming an import, and a pickle
+  placed after such bytes is not scanned, since every modelled loader
+  fails at the same place. The name of a member can make it a pickle,
+  never storage. Storage is
+  read to its end in 1 MiB pieces and discarded, so a bad CRC-32 or a
+  broken deflate stream inside it is still HIGH
+  `pickle.decompress_failed.zip` (this cost 0.07 s more on a 600 MiB zip in
+  the page cache, 0.22 s in all). It is counted in the new
+  `n_members_skipped_storage` field (`storage members skipped` in text
+  output) and logged as `<member>=storage` in `layers_walked`. A member over
+  the cap that is a container is still HIGH
+  `pickle.archive_member_unscanned`. An archive whose only oversize member
+  is tensor storage next to a pickle is now clean, where it was HIGH. On
+  15,000 fixed-seed random 3 MiB members of uint8, fp16 and fp32 data, at
+  the default cap and with it lowered to 1 MiB, none was reported. A
+  member of random uint8 data is HIGH when its first two bytes are a
+  pickle protocol header, `80 02` to `80 05` (1 in 65,536 for each, 4 in
+  65,536 in all): it is taken as a pickle, and its parse fails (994 of
+  1,000 such members were HIGH). The rate depends on where the random
+  bytes sit: on small zips of one import-free `data.pkl` and one random
+  member of 1.5 KB to 1 MB, 16 of 45,000 were HIGH over 3 seeds (the gzip
+  magic, `80 0N`, a random `FRAME` since fixed, and the pickle view of the
+  zip file itself, which reads the first KB of the member).
+- **`pickle-deep` used memory in proportion to the number of archive
+  entries.** zipfile and tarfile keep a record of every entry, so a 374 MB
+  zip of 4 million empty members used 2.7 GB and came back clean. An archive
+  of more than 1,000,000 entries is now HIGH
+  `pickle.archive_too_many_members` and is not unpacked further, and a zip
+  whose central directory is over 256 MiB is HIGH
+  `pickle.archive_directory_over_cap`. A zip's entries are counted from its
+  central directory before zipfile reads it, so the 4 million member zip
+  now peaks at 41 MiB and takes about 0.5 s. A tar's headers are read one at a
+  time and not kept, so a tar at the cap peaks at 41 MiB. At the cap a zip
+  peaks at 606 MiB, the memory zipfile needs for 1,000,000 entries. A
+  `torch.save` zip has one entry per tensor storage, so a checkpoint holds
+  tens of thousands at most. `layers_walked` lists the first 1,000 layers,
+  and the new `n_layers_not_listed` field counts the rest.
+- **`pickle-deep` kept one finding per unsafe opcode, without a limit.** A
+  zip holding a 21 KB stream of 400,000 canary `GLOBAL` imports used
+  594 MiB and wrote 145 MB of JSON. A stream now lists at most 100 findings
+  and a scan at most 1,000, plus the first finding of every other rule, so
+  repeats of one rule never hide a different one. Pickle memoizes a repeated
+  import, so a stream that names more than 100 is built to repeat them. The
+  rest are counted in the new `n_findings_not_listed` and
+  `findings_not_listed` (by rule id) fields and on a `findings not listed`
+  line. `n_findings`, the severity and the exit code are what they would be
+  with every finding listed. The same zip now peaks at 58 MiB and writes
+  36 KB of JSON.
+- **`pickle-deep` scanned only the first pickle of a file or member read
+  whole.** A loader that calls `pickle.load` again runs the next pickle,
+  so an inert pickle followed by an import was clean: an archive member
+  under the member cap, and a raw file. The same member padded past the
+  cap was HIGH, so a smaller file got the cleaner verdict. The bytes after
+  a `STOP` are now parsed as the next pickle, until one fails. A parse that
+  fails without naming an import ends the walk without a finding, which is
+  where raw storage bytes begin in torch's legacy format. The pickles after
+  the first are parsed within the 4 MiB work budget, and where it runs out
+  the stream is HIGH `pickle.archive_member_unscanned`, or the new
+  `pickle.stream_unscanned` for an input or a gzip, bzip2, xz or zstd
+  layer, whatever the bytes the budget cut, at the end of the stream too. On 15,000 fixed-seed random
+  3 MiB members of uint8, fp16 and fp32 data, at the default cap and with
+  the cap lowered to 1 MiB, none was HIGH. A torch legacy file can be
+  HIGH where it was clean: its raw storage begins with an 8-byte element
+  count, and when the first byte of that count is `c` or `i` (`GLOBAL` or
+  `INST`) and the bytes after it read as UTF-8, as zeros do, a loader that
+  calls `pickle.load` again there would import a module, so the scan
+  reports it. Of 2,000 legacy-layout files (500 each of zero, random
+  uint8, fp16 and fp32 storage), 1 zero-storage file was HIGH for this
+  reason (count bytes `69 71 0b`), and 1 of 12,000 over 6 other seeds.
+  The module name it reads holds NUL bytes, which CPython hands to the
+  finders on `sys.meta_path` before it fails, so it stays an import.
+- **`pickle-deep` did not scan a member over the cap that may be a
+  pickle.** `pickle.dumps(1, protocol=2)`, the canary, then 300 MiB of
+  zeros gave only `pickle.archive_member_unscanned`. Every member that is
+  not a container is now parsed as it is read, under the cap as over it,
+  so the import is reported and a benign member is clean.
+- **`pickle-deep` skipped tar entries of a type tarfile does not know.**
+  `tarfile.extractfile` reads an entry of type `Z` as a regular file, but
+  only regular files were scanned, so the canary beside a benign member was
+  clean, and on its own gave `pickle.archive_empty`. Every entry tarfile
+  returns data for is now scanned. Directories, links, devices and FIFOs
+  are counted in the new `n_members_not_data` field and logged in
+  `layers_walked`, in zip and 7z archives too. A 7z link is not followed.
+- **`pickle-deep` took a v7 tar for a pickle.** A tar with no ustar magic
+  whose first member is `data.pkl` parses as a harmless pickle, so its
+  members were never examined. A tar is now recognised by its header
+  checksum as well, and containers are recognised before pickles.
+- **`pickle-deep` read only one view of a file that is two containers.** A
+  gzip stream of a benign pickle that is also a plain tar holding the
+  canary was clean. Every
+  container a file is valid as is now walked: each is a format a loader can
+  read it as, so each finding names what that loader would run, and a file
+  whose views all scan clean runs nothing in any of them. Tars are now
+  opened as plain tars (`"r:"`): `"r:*"` tries the compressions first, so on
+  Python 3.14 a zstd stream that is also a plain tar was read as the zstd
+  stream, and the tail check then compared an offset in the decompressed
+  stream with the raw file. On 3.14 a zstd layer is now decompressed
+  (`compression.zstd`). Elsewhere it is HIGH `pickle.decompress_failed.zstd`
+  instead of `pickle.unrecognised_input`. Every file is also walked as a
+  pickle, so a container view never pre-empts the pickle view: a zstd
+  skippable frame that is also a pickle naming the canary was clean on
+  3.14, because only the zstd stream was read.
+- **`pickle-deep` cleared parses that disagreed with a loader.** The scan
+  now reports clean only when it has walked every byte that the C or the
+  pure-Python unpickler, or an archive reader, could run. What changed:
+  - A line argument cut by the work budget was cleared when the cut-off
+    line "would fail anyway". The reviewers found cut lines that rule
+    cleared and a loader ran past. Any budget cut is HIGH, also one in the
+    last line of the stream, which the cut reads to the end, so that no
+    bytes were left to count.
+  - A `FRAME` that runs past the `STOP` of its pickle sends the
+    pure-Python unpickler's next load to the end of the frame and the C
+    unpickler's to the byte after the `STOP`, and the scan followed only
+    the second. It is now HIGH `pickle.opcode.frame_past_stop` when bytes
+    follow the frame. `pickle.dumps` never writes one: none in 396
+    pickles and dump sequences at protocols 4 and 5 from both picklers,
+    on 3.10, 3.12 and 3.14.
+  - `strtol` and `strtod` skip locale white space, so on macOS the C
+    unpickler reads `I\xa01` as 1 and runs on. A numeric line is now
+    accepted when it parses with the bytes 09 to 0d, 20, 85 and a0
+    stripped from its ends, whatever the locale the scan runs in.
+  - A `GLOBAL`, `INST` or `STACK_GLOBAL` whose name is not an identifier
+    was dropped, but the unpickler imports the module before it looks the
+    name up. Every import opcode is now a finding, whatever its names.
+    This flags archive members of Python source whose first word is
+    `class` or `import` (the `code/` members of a TorchScript zip).
+  - The pure-Python unpickler reads a line the stream ends inside, less
+    its last byte, so a `GLOBAL` whose name line was cut still imports its
+    module. It was a parse failure. It is now read as that unpickler
+    reads it.
+  - A zip behind a prefix (a pickle, a tar, any bytes), which zipfile
+    opens, was read only as the prefix. It is now walked as a zip too, and
+    so is an archive member that ends with a zip. `torch.load` does not
+    open one: it checks for a local header in the first 4 bytes. A
+    ZIP64-ended zip at the end of a member over 64 KiB was missed on
+    Python 3.10 and 3.14, whose zipfile seeks to the ZIP64 record by its
+    offset in the file, which the scan's 64 KiB tail did not hold at its
+    place. The tail is now read at its offsets in the member. When
+    zipfile raises while it looks for such a zip, the file is HIGH
+    `pickle.decompress_failed.zip`: the zipfile of another Python version,
+    or another zip reader, may open it.
+  - A `FRAME` that ends inside an opcode's argument sends the C unpickler
+    over a `BytesIO` (as `torch.load` reads `data.pkl`) to the bytes after
+    the frame for the rest of the argument, so it ran opcodes the scan did
+    not see. An opcode that runs past the end of its frame, and a frame
+    that starts inside another and ends past it, are now HIGH
+    `pickle.opcode.frame_cut`, and so is a parse that fails while a
+    frame is open, reading past its end, in any pickle of a sequence or
+    view. `pickle.dumps` never writes either.
+  - Both unpicklers keep their memo from one `load()` to the next, so a
+    loader that calls `load()` again on one `Unpickler` fetched an earlier
+    pickle's names with `GET`, and the scan took the key as never stored.
+    The pickles after the first are now parsed with a fresh `Unpickler`'s
+    memo and a reused one's at once, and what either imports is reported.
+  - An `INT` of more than 4300 digits stopped the parse, as `int()`
+    refuses it by default, and the canary after it was cleared, where a
+    loader with the limit off (`PYTHONINTMAXSTRDIGITS=0`, or Python 3.10.0
+    to 3.10.6) ran it. Numbers are now checked by their syntax and never
+    converted, and a `STRING`'s escapes are decoded with warnings ignored,
+    so neither the digit limit nor `-W error` in the scanner changes the
+    verdict. An `INT` line with a leading zero, such as `010`, is read as
+    octal (8) by the C unpickler before Python 3.14, refused by the
+    pure-Python one and read as 10 by 3.14, and the scan read 10. Where
+    the scan needs its value (a count in torch's legacy layout), it is now
+    HIGH `pickle.legacy_layout_unscanned`.
+  - Two 7z entries with one name, or with names a file system takes for
+    one (case, including Unicode case pairs that APFS folds and older
+    Python does not, Unicode composition, path form, or a path through a
+    symlinked directory), are extracted by py7zr to one file, so only one
+    was scanned, and with the benign one last the canary was clean. Each 7z
+    entry is now written by py7zr into a writer of its own, in archive
+    order, so no archive name reaches the file system and every entry is
+    scanned. A 7z entry py7zr reads as a link, or whose attributes have
+    a reparse point bit or a unix link mode, is HIGH
+    `pickle.archive_link_entry`. A 7z directory entry with a data stream,
+    which py7zr drops and bsdtar writes as a file, an entry whose unix
+    mode and Windows attributes disagree about its type, and an entry of
+    a unix type other than a file or a directory (a FIFO, a device), are
+    HIGH `pickle.archive_entry_type_conflict`. zip and tar entries are
+    read from the archive in order, so every entry of a repeated name is
+    scanned. torch's legacy tar loader
+    reads its members by name, and a member of one of its names
+    (`sys_info`, `pickle`, `storages`, `tensors`) that is a hard or
+    symbolic link was never walked. Such a link is now HIGH
+    `pickle.legacy_layout_unscanned`.
+  - An object `.npy` in an `.npz`, which `np.load(allow_pickle=True)`
+    unpickles after its header, was taken for storage, since its first
+    byte fails both unpicklers. A file or member that starts with the
+    `.npy` magic is now read as `np.load` reads it: when its dtype may hold
+    objects, the bytes after the header are walked as a pickle, and a
+    header that cannot be read, or is longer than numpy's default cap of
+    10,000 bytes, is HIGH `pickle.npy_header_unparsed` and is never
+    evaluated (a header of 200,000 terms crashed Python 3.10's
+    `ast.literal_eval`). Any other `.npy` is storage only when its dtype
+    holds no object and its data is exactly shape times item size bytes,
+    and is otherwise HIGH `pickle.npy_not_storage`. An `.npz` of a benign
+    object array, which was HIGH `pickle.archive_no_pickle`, is now clean,
+    and so are an `.npy` and an `.npz` of plain arrays.
+  - `torch.load` of a legacy tar reads `storages` and `tensors` as pickles
+    and raw bytes by recorded sizes, and a pickle after the raw bytes,
+    which `torch.load` runs, was not reached. Those members are now also
+    walked in that layout, and bytes left after it, or a value it needs
+    that the scan cannot read, are HIGH `pickle.legacy_layout_unscanned`.
+  - `torch.storage._load_from_bytes` was on the allow-list, and it runs
+    `torch.load` on its argument, so a pickle could hide a second one
+    there. It is removed. No other allowed callable deserialises or loads
+    its argument. `_codecs.encode` and `bytes` given a str and an encoding
+    import `encodings.<name>` for a codec not loaded yet.
+  - The leading pickles of a tar were parsed only up to the member cap,
+    and a skipped long argument was not counted, so a lead that skipped
+    past 256 MiB was clean without a finding. The pickle view of a file
+    now has no clamp: long arguments are skipped by a seek, bounded by the
+    end of the file.
+  - The model of the stack now fails where both unpicklers fail (an opcode
+    that pops more than there is above the topmost mark), and counts what
+    `REDUCE` and its kind return as a possible string.
+- **`pickle-deep` had no bound on its total work.** A 165 KB zip of 20
+  members of inert pickles took 160 s, and a 65 KB tar.xz of tars of
+  4,000,000 one-byte members in all took 144 s on Python 3.10. One budget
+  of 16,000,000 opcodes now covers the whole scan, each archive entry
+  costs it 50 (a 7z entry 120 more, charged from the 7z header before
+  anything is extracted), and past it the scan stops, HIGH
+  `pickle.scan_budget_exceeded`. A scan of nothing but opcodes stops after
+  10 to 12 s on 3.12 and 16 to 18 s on 3.10 here (up to 21 s and 29 s in
+  a blind re-measurement), and the tar.xz stops after 13.6 s on 3.10 and 8.0 s on
+  3.12. A zip or tar of 600 MiB in the `torch.save` layout parses 21 or 22
+  opcodes, and no file of the test corpus more than 127. A benign pickle of
+  more than 16,000,000 opcodes, or an archive of more than about 320,000
+  entries (a 7z of more than about 94,000), is HIGH for that reason. A 7z
+  of 100,000 empty entries took 62 s on 3.10 and was clean before its
+  entries were charged, and stops after 6.5 s now. One of 990,000 stops
+  after 3.6 s. Below the budget the time grows with what py7zr extracts:
+  93,000 one-byte entries take 20 to 25 s.
+- **`pickle-deep` held a decompressed layer in memory.** A 40 KB zstd
+  stream of 1.25 GiB peaked at 3.1 GiB, and a gzip one at 2.0 GiB, before
+  the 1 GiB stream cap stopped them. A gzip, bzip2, xz or zstd layer is now
+  decompressed to a temporary file in 1 MiB pieces, and both peak at under
+  50 MiB.
+- **`pickle-deep` let py7zr read a 7z header of any size.** py7zr limits
+  an encoded header and the entry count, but reads a header that is not
+  encoded into memory whatever its size. A 7z whose header is over 256 MiB
+  is now HIGH `pickle.archive_directory_over_cap` before py7zr reads it.
+  py7zr's extraction holds memory of its own: a 7z of one 1.5 GiB member
+  peaked at about 550 MiB.
+- **`pickle-deep` held the entry records of every nested zip.** The
+  1,000,000-entry cap applied to each zip, and zipfile keeps a record of
+  every entry of every open zip, so five zips nested in a 95 MB file peaked
+  at 2.7 GB. The cap now counts the entries of all zips open at once, and
+  the same file peaks at 699 MiB.
+- **`pickle-deep` missed members after a tar header that does not parse.**
+  tarfile stops without an error at a bad header checksum after the first
+  header, so the members after it were never seen and the archive could be
+  clean. A tar that goes on with data past the point where tarfile stopped,
+  a bad header or data after the end of the archive, is now HIGH
+  `pickle.decompress_failed.tar`.
+- **`pickle-deep` counted `STACK_GLOBAL` over fewer than two stack items as
+  a pickle.** The unpickler fails there before importing anything, so it is
+  now a parse failure, as a `STOP` over an empty stack is. This changes a
+  verdict from HIGH to clean: an archive member of tensor data that opened
+  with bytes `93 2e` was HIGH `pickle.opcode.stack_global_unsafe`, and is
+  now tensor storage, not a finding. A member with a pickle name, or a
+  whole input, with the same bytes is still HIGH (a parse error, or input
+  that is not a pickle).
+- **`pickle-deep` flagged benign values pickled at protocols 0 to 2.** At
+  those protocols `pickle.dumps` writes the Python 2 names
+  `__builtin__.bytes`, `__builtin__.bytearray`, `__builtin__.complex`,
+  `__builtin__.xrange` and `__builtin__.slice`, and `_codecs.encode` to
+  rebuild a `bytes` value, and `torch.save` writes protocol 2 by default.
+  All of them were HIGH `pickle.opcode.global_unsafe`. The allow-list now
+  holds the `__builtin__` name of each builtin it already allowed under
+  `builtins` (`xrange` for `range`), and `_codecs.encode`, and nothing else.
+  `__builtin__.eval`, `__builtin__.getattr` and `_codecs.decode` are still
+  HIGH.
+- **`mcp` allow-listed lookalike hosts.** `evilgithub.com`,
+  `github.com.collector.example` and similar hosts matched the allow-list,
+  so a network call to them was not reported. Hosts are now compared after
+  URL parsing, as the entry or a subdomain of it. Python import aliases are
+  resolved, local Python modules are followed, a Bcc set as a message header
+  is detected, and a conditional import can no longer hide a builtin
+  `eval` or `exec`. A directory with several manifest names has every one
+  scanned, where the others were ignored, a manifest with no server is HIGH
+  `mcp.A.no_servers` (it exited `0`), and implementation files that do not
+  parse or cannot be read are HIGH instead of LOW.
+- **`deser-scan` reported input it had not analysed as clean.** An empty
+  or truncated artifact printed `CLEAN` with exit `0`, some malformed YAML
+  ended in an internal error, and YAML was parsed only when the optional
+  PyYAML happened to be installed. An artifact that does not parse, an
+  empty one and a pickle given to it are now HIGH (`deser.could_not_parse`, `deser.empty_artifact`,
+  `deser.pickle_file`), PyYAML is a dependency, `!!python/` tags are HIGH,
+  `module:attr` class references are checked like dotted ones, and
+  references to `torch.load`, `pandas.read_pickle` and similar loaders are
+  flagged (`deser.load_or_exec_sink`). Embedded pickles are found in more
+  base64 forms. A walk stops after 1,000,000 nodes with HIGH
+  `deser.node_budget_exceeded`, so an alias bomb finishes quickly.
+- **Signing gaps around symlinks, missing files and key writes.**
+  `verify-signed` reported `VALID` for files added through a directory
+  symlink, because `sign` and `verify-signed` did not look below one, and
+  for a directory it could not list. Both now follow directory symlinks and
+  pin the files below them by link path, and an unlistable directory, a
+  dangling symlink, a symlink loop or a special file makes the verdict
+  `INVALID`. A missing or malformed manifest or signature is `INVALID` with
+  a named issue, where it ended in a traceback. `sign` refuses (exit `1`) a
+  directory holding entries it cannot pin, and a manifest or signature name
+  that is already a symlink, and writes both files by atomic rename.
+  `keygen` wrote the private key with the default file mode and silently
+  replaced existing key files. It now writes it with mode `0600` and refuses
+  an existing file unless given the new `--force`.
+- **`aibom` wrote invalid or empty BOMs.** Two files could share a
+  `bom-ref`, which made the document schema-invalid, and a directory with no
+  files, or one it could not list, gave an empty BOM with exit `0`. Refs are
+  now unique (`file:<relative path>`), each tensor record names its source
+  file only when that is unambiguous, vulnerability records use each mode's
+  own flag threshold with no cap on their number, and an empty or unlistable
+  directory exits `2`.
+- **`scan` measured the bare model instead of the one it was given.** An
+  adapter file without a usable meta file, or with a `target_layer` outside
+  the model, was not applied, and the bare model's score was reported as a
+  pass. `scan` now exits `2` for an adapter it cannot apply, a second
+  adapter file, or a baseline of another shape. `scan` and `live-probe`
+  refuse a fifo, socket or device at the top level of a model directory
+  before the model loader opens it, since the loader would block on it.
+- **`live-probe` could not run from the wheel.** It imported a module that
+  the package does not ship, so `build-baseline` and `score` failed on every
+  install. It now uses `scan`'s activation capture, takes one `--threshold`,
+  checks that a baseline matches the model's layer count and hidden size,
+  refuses a damaged or oversized baseline file, and refuses a model
+  directory that holds an adapter file.
+- **`rev-trigger` hid metadata it could not read.** An
+  `adapter_config.json` that did not parse was skipped without a word, and
+  one that could not be opened ended in a traceback. Both are now listed by
+  name and reason. A directory that cannot be listed exits `2`. The inverted exit code is unchanged (see the README's Known
+  limits).
+- **The CI gate example told errors and detections apart by grepping for a
+  traceback.** `examples/ci/weightprobe-gate.sh` now takes a stage's status
+  from the exit code (`2`, or any code other than `0` and `1`, is `ERROR`),
+  still recognises an uncaught Python exception that exits `1` as `ERROR`,
+  blocks on a missing AIBOM, clears a reused output directory before a run,
+  pins `sub/weightprobe-manifest.json` and other nested names in
+  `files-pin`, no longer hangs on an option given last without a value, and
+  checks that `$PYTHON` really is Python 3.8 or newer.
+
 ### Changed
 
 - weightprobe is now an OWASP project and lives at
   https://github.com/OWASP/weightprobe. The previous repository,
-  github.com/bdas-sec/weightprobe, is archived. The next release, 0.5.0, is
-  the first from the OWASP repository.
+  github.com/bdas-sec/weightprobe, is archived. This is the first release
+  from the OWASP repository.
 - `security.md` now opens with the OWASP Foundation standard security
   notice, followed by the weightprobe reporting details.
-- The Zenodo record for 0.4.3 was withdrawn, and the project will be archived
+- The Zenodo record for 0.4.3 was withdrawn, and the project is archived
   under a new DOI from 0.5.0. The DOI badge, README citation and
   `CITATION.cff` `doi` field added after 0.4.3 were removed with it.
 - The README is rewritten for the current state: what changed in 0.4.x and
@@ -23,19 +611,117 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 - CLI output, finding reasons and `--help` text no longer use em dashes
   (replaced with `:` or `-`), and `diff-base` prints "tensors only in
   baseline" instead of "basline". The `reason` strings in `--json` output
-  change with them. Rule IDs, severities and exit codes are unchanged, so
-  match on `rule_id`, not on `reason` text.
+  change with them, so match on `rule_id`, not on `reason` text. This change
+  alone moves no rule ID, severity or exit code. The entries below do.
+- Finding text no longer promises features for specific versions that have
+  passed ("shipping in v0.3.1", "v0.3.1 will add"). It now says what is
+  not yet supported, and that it is planned.
+- **One exit-code contract for every mode:** `0` pass, `1` flagged or
+  mismatch, `2` could not complete (a usage error, unreadable or malformed
+  input, a missing extra, an internal error), `130` interrupted, `141`
+  closed pipe. An error is one line on stderr, with no traceback unless
+  `WEIGHTPROBE_DEBUG=1` is set, and a missing extra is named with its
+  `pip install` command. With `--json`, an error or interrupt after the
+  arguments have parsed prints one JSON document on stdout,
+  `{"error": {"type", "message"}, "exit_code"}`, and nothing else.
+  `--threshold` and `--cosine-threshold` reject `nan`, `inf` and negative
+  values. The top-level `--help` lists all 16 subcommands and the exit
+  codes. A non-UTF-8 terminal no longer fails a clean model.
+- `sign` exits `1` (`REFUSED`) when it will not sign, and `2` when it could
+  not complete. `keygen` exits `2` when a key file exists or both paths name
+  one file. `aibom` exits `2` for a directory with no files, and warns on
+  stderr when a sub-scan fails. `hash` prints a stderr warning, and adds
+  `warnings` to `--json`, when a directory has no tensors.
+- Severities raised to HIGH: `mcp.D.py.syntax_error`, `mcp.D.py.unreadable`
+  and `mcp.D.js.unreadable` (from LOW), `pickle.recursion_cap` and
+  `pickle.opcode.parse_error` (from MEDIUM).
+- New rule IDs: `pickle.unrecognised_input`, `pickle.archive_empty`,
+  `pickle.archive_no_pickle`, `pickle.stream_over_cap`,
+  `mcp.A.malformed_entry`, `mcp.A.no_servers`, `mcp.A.tool_names_only`,
+  `mcp.A.manifest_unreadable`, `mcp.D.py.could_not_analyze`,
+  `mcp.D.js.could_not_analyze`, `mcp.D.py.local_module_not_analyzed`,
+  `deser.could_not_parse`, `deser.empty_artifact`, `deser.pickle_file`,
+  `deser.node_budget_exceeded`, `deser.yaml_python_tag`,
+  `deser.yaml_custom_tag` and `deser.load_or_exec_sink`.
+- New `--json` fields. `hash`: `total_tensors`, and `warnings` when there
+  are any. `inventory`: `verdict`, `n_files_flagged_at_floor`,
+  `n_paths_skipped`, `n_git_hook_samples`. `diff-base`: `verdict`,
+  `n_differences`, `n_tensors_above_cosine_threshold`,
+  `n_tensors_duplicate`, `tensors_duplicate`, and in each
+  `per_tensor_modified` entry, which keeps its old keys, `modified`,
+  `above_cosine_threshold`, `n_elements_changed`, the non-finite counts and
+  the source files. `spectral`: `quantized_layout`,
+  `quantized_layout_evidence`, `quantized_layout_note`,
+  `config_json_error` and `flag_threshold`. `payload-shape`:
+  `flag_threshold`. `mcp`: `n_findings_at_floor`, `manifests_scanned` and
+  `canonical_hashes`, and `is_clean` now follows `--severity`.
+  `pickle-deep`: `n_members_skipped_storage`, `n_layers_not_listed`,
+  `n_findings_not_listed`, `findings_not_listed` and `n_members_not_data`.
+  `scan`: `threshold` and `flagged`. `live-probe score`: `threshold` and
+  `n_flagged`. `rev-trigger`: `n_metadata_files`, `n_safetensors_files`,
+  `unreadable_metadata` and `lexicon_note`. `deser-scan`'s
+  `detected_format` can also be `jsonl` or `pickle`.
+- `diff-base` computes its metrics in float64 from the stored values.
+  `l2_distance`, `max_abs_delta` and `relative_l2` are rounded to 9
+  significant digits (they were 6 decimal places), `max_abs_delta` is the
+  float64 difference, and non-finite metrics are `null`.
+- `spectral` and `payload-shape` list the tensors at or above the threshold
+  in force (`spectral` used a fixed 0.5). `spectral` prints a `NOTE` on
+  stderr for a quantised layout, and scales each tensor by a power of two
+  before the SVD, so a float64 tensor beyond the float32 range is scored
+  instead of turning into NaN.
+- `scan --json` writes exactly one JSON document to stdout, with progress
+  on stderr, and the text output ends with a `verdict:` line. The insertion
+  layer is printed only for a flagged scan.
+- `live-probe score` takes `--threshold` (default 5), and
+  `build-baseline` writes `--out` exactly as given.
+- `keygen` gains `--force`.
+- Library API: `scan_mcp_manifest`, `scan_pickle_deep`, `scan_inventory`,
+  `compute_hash` and the tensor modes raise `weightprobe.errors.CouldNotRead`
+  (a `WeightprobeError`) where they raised `FileNotFoundError` or
+  `ValueError`. `tensors.MalformedSafetensors` is both a `CouldNotRead` and
+  a `ValueError`. The package imports its modules on first use, so Ctrl-C
+  during start-up exits `130`. That includes an interrupt that lands in
+  numpy's compiled modules, which report it as `ImportError:
+  numpy._core.multiarray failed to import`, or, on Python 3.10, in a class
+  being created, which reports it as a `RuntimeError`. Either used to escape
+  the handler and end in a traceback with exit `1`, in 1 run in 140 to 300
+  when Ctrl-C landed in the first 150 ms on 3.10 (three sweeps of 2,000 to
+  2,400 runs). A traceback that numpy prints itself can still precede the
+  `interrupted` line.
+- The sdist leaves out `tests/` (it shipped tests without their corpus) and
+  carries `CHANGELOG.md` and `security.md`. Python 3.13 and 3.14 are
+  declared and tested.
+- `data/gauntlet_matrix_v0.3.{json,md}` is regenerated against 0.5.0. Only
+  the version stamp changed: every detection row is the same.
+- `CITATION.cff` and `.zenodo.json` give the author's affiliation as the
+  OWASP Foundation.
+- `security.md` lists 0.5.x as the supported version. 0.4.x users should
+  upgrade: nothing that 0.4.x users rely on breaks.
+- `CODE_OF_CONDUCT.md` notes that the OWASP Code of Conduct also applies.
+- `examples/ci/` pins `weightprobe==0.5.0`, and the gate script requires at
+  least 0.5.0. Earlier versions do not pin non-safetensors weights when
+  signing (fixed in 0.4.0), and their `spectral` and `diff-base` need mlx.
+  The example workflow's actions are pinned to current releases.
+- The H5\* report carries a status note: both documented gaps are still open
+  as of 0.5.0, pinned by `tests/test_h5_adversarial.py`.
 
 ### Added
 
 - A GitHub Actions test workflow, run on every pull request and push to
   `main`. It tests the base install with no extras on Linux (Python 3.10 to
-  3.12) and macOS, the `signing` extra on Linux, all extras on Apple Silicon
+  3.14) and macOS, the `signing` extra on Linux, all extras on Apple Silicon
   (Python 3.10 and 3.12), and the built wheel installed on its own. Each job
   checks that it has exactly the extras it claims, and fails if any test was
   skipped for an extra it installed. The wheel job also checks that
   `weightprobe --version` matches `pyproject.toml`, the 0.4.1 defect. Actions
   are pinned to commit SHAs.
+- A release workflow. A pushed `v*` tag builds the sdist and wheel, checks
+  that `pyproject.toml`, `CITATION.cff` and `.zenodo.json` agree with the
+  tag, tests the built wheel on Linux and macOS, and, once a maintainer
+  approves, uploads to PyPI with Trusted Publishing. No API token is stored,
+  and each uploaded file carries a PEP 740 attestation. A manual run uploads
+  to TestPyPI instead, for a dry run.
 
 ### Fixed: `spectral` and `diff-base` crashed without mlx
 
@@ -60,10 +746,26 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 
 - **New: undecodable tensors fail closed.** A tensor in a dtype numpy cannot
   decode (`F8_E4M3`, `F8_E5M2`) is listed under `tensors_undecodable`, never
-  counted as clean, and makes `spectral` and `diff-base` exit 1 with a
-  *could not analyse* line. A dtype the safetensors format does not define
-  is rejected for the whole file, because its offsets cannot be validated.
-  The AIBOM records `weightprobe.spectral_undecodable_count` when non-zero.
+  counted as clean, and gives a *could not analyse* line. `diff-base` exits
+  1, also when no tensor at all could be compared, as with an FP8-only
+  target and an FP8-only baseline. `spectral` exits 1 when another tensor
+  could be scored. When nothing could, `spectral` exits 2, and its error
+  names up to 10 of the tensors it could not score with their file, dtype
+  and reason (undecodable dtype, NaN or Inf, an SVD that failed, not 2-D, a
+  dimension of 0 or 1, or all zeros), and counts the rest by reason. A dtype
+  the safetensors format does not define is rejected for the whole file,
+  because its offsets cannot be validated. The AIBOM records
+  `weightprobe.spectral_undecodable_count` when non-zero and another tensor
+  could be scored. Otherwise the `spectral` sub-scan fails and the BOM
+  carries `weightprobe.spectral_error`.
+- **The rank-1 adapter is still a `spectral` miss in a model directory.**
+  The rank-1, 21 KB adapter of the calibration corpus, documented since
+  0.3.0 as a miss scoring 0.220, has only N x 1 and 1 x N tensors, which
+  `spectral` skips as too small to score. Beside its base weights the
+  directory scores 0.220, the base model's own score, inside the clean band,
+  and `spectral` exits 0. Only a directory holding nothing but the adapter
+  exits 2, naming those tensors, where 0.4.3 analysed no tensor and exited
+  0. `payload-shape`, `verify` and `diff-base` catch the adapter.
 - `diff-base` now reads each tensor pair on its own instead of reloading the
   whole baseline shard for every tensor. No performance claim is made: peak
   RSS on repeated identical runs varied from 7.1 to 10.3 GB, too noisy to
@@ -72,6 +774,14 @@ All notable changes to `weightprobe` are documented here. The project follows [K
 - `scan` checks for an empty prompt list before importing mlx, so the error
   is the same with or without it.
 - The signing tests skip, rather than fail, without the `signing` extra.
+
+### Fixed: the `mcp.B.signature_unverified` advice
+
+- When an MCP manifest came with a sigstore bundle, the finding told users
+  to run `weightprobe verify-signed` on the bundle. `verify-signed` checks
+  weightprobe's own `weightprobe-manifest.json` against an ed25519 public
+  key, and cannot verify a sigstore bundle. The finding now says to verify
+  the bundle with a Sigstore client.
 
 ## [0.4.3] - 2026-12-19
 
@@ -154,8 +864,10 @@ the tree untouched also left the hardcoded `__version__` reading `0.4.0`. See
 
 ## [0.4.0] - 2026-11-24
 
-Fixes the six defects an external audit of 0.3.0 surfaced, recorded in
-`docs/10-weightprobe-gaps.md` of the llm-backdoor repository. Two are
+Fixes the six defects that the maintainer's audit of 0.3.0 surfaced, recorded
+in `docs/10-weightprobe-gaps.md` of the llm-backdoor repository. (Corrected
+2026-12-24: this entry said "an external audit", but the audit was the
+maintainer's own.) Two are
 **breaking**; both are called out below.
 
 Every fix ships with a test that was first confirmed to fail against 0.3.0.

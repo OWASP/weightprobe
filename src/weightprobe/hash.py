@@ -2,12 +2,20 @@
 *structure*, NOT by its parameter *values*.
 
 The structural hash is a canonical representation of:
-  (a) every safetensors file's tensor inventory: tensor name + shape + dtype
+  (a) every safetensors file's tensor inventory: tensor name + shape + dtype.
+      Files are found recursively and the suffix match ignores case, so
+      `sub/adapter.safetensors` and `ADAPTER.SAFETENSORS` both count. Each
+      file is keyed by its posix path relative to the model directory.
   (b) the model's architecture-relevant config.json fields (excluding
       training-time and runtime-hint fields that vary across checkpoints
-      of the same architecture)
-  (c) presence of an adapter file (`adapter.safetensors`) with its
-      tensor inventory included
+      of the same architecture). The exclusion applies to top-level keys
+      only: a nested object such as `text_config` is hashed as it stands.
+  (c) the shard index (`*.index.json`) when there is one
+  (d) presence of an adapter file (any `adapter*.safetensors`, at any depth
+      and in any case) with its tensor inventory included
+
+The file layout is part of the structure: the same tensors stored in one
+file and split over several shards hash differently.
 
 What it deliberately does NOT include:
   - tensor weight values (those vary per checkpoint of the same model)
@@ -27,9 +35,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import struct
 from pathlib import Path
 from typing import Any
+
+from weightprobe import _fs
+from weightprobe.errors import CouldNotRead
 
 
 # Config.json fields that are runtime/training-time and should NOT
@@ -41,6 +53,7 @@ EXCLUDED_CONFIG_FIELDS = {
     "_commit_hash",
     "use_cache",
     "torch_dtype",  # storage dtype, not architectural - model can load in any dtype
+    "dtype",  # the same hint under the name current transformers writes
     "auto_map",  # HF runtime hint
     "attn_implementation",  # runtime backend choice
 }
@@ -127,33 +140,65 @@ def validate_safetensors_offsets(path: Path) -> list[str]:
     return problems
 
 
-def _shard_index(model_dir: Path) -> dict | None:
-    """Read a sharded-model index if present.
+def _read_shard_index(path: Path, rel: str) -> dict:
+    """Parse one shard index for the fingerprint.
 
     Defect 3 in docs/10: the fingerprint globbed `*.safetensors` and never
     read `model.safetensors.index.json`, so remapping which tensor lives in
     which shard - without touching a shard - left the hash unchanged. This
     matters more client-side, where MLC's `ndarray-cache.json` *is* the
     inventory.
+
+    An index that cannot be read or parsed raises CouldNotRead. It used to be
+    hashed as the text of the exception, which carried the absolute path and
+    the Python version's wording, so the digest of an unchanged directory
+    moved with both and nothing was reported.
     """
-    for name in sorted(p.name for p in model_dir.glob("*.index.json")):
-        try:
-            raw = json.loads((model_dir / name).read_text())
-        except (OSError, ValueError) as exc:
-            return {"filename": name, "unreadable": f"{type(exc).__name__}: {exc}"}
-        if not isinstance(raw, dict):
-            return {"filename": name, "unreadable": "not a JSON object"}
-        wm = raw.get("weight_map")
-        return {
-            "filename": name,
-            # Sorted pairs rather than the raw dict, so key order in the file
-            # cannot change the hash.
-            "weight_map": sorted(wm.items()) if isinstance(wm, dict) else None,
-            "n_entries": len(wm) if isinstance(wm, dict) else 0,
-            "total_size": (raw.get("metadata") or {}).get("total_size")
-            if isinstance(raw.get("metadata"), dict) else None,
-        }
-    return None
+    raw = _fs.read_json(path)
+    if not isinstance(raw, dict):
+        raise CouldNotRead(
+            f"cannot read {path}: shard index is not a JSON object "
+            f"(it is a JSON {type(raw).__name__})"
+        )
+    wm = raw.get("weight_map")
+    return {
+        "filename": rel,
+        # Sorted pairs rather than the raw dict, so key order in the file
+        # cannot change the hash.
+        "weight_map": sorted(wm.items()) if isinstance(wm, dict) else None,
+        "n_entries": len(wm) if isinstance(wm, dict) else 0,
+        "total_size": (raw.get("metadata") or {}).get("total_size")
+        if isinstance(raw.get("metadata"), dict) else None,
+    }
+
+
+def _is_shard_index(rel: str) -> bool:
+    return rel.casefold().endswith(".index.json")
+
+
+def _is_safetensors(rel: str) -> bool:
+    return rel.casefold().endswith(".safetensors")
+
+
+def _is_adapter(rel: str) -> bool:
+    name = rel.rsplit("/", 1)[-1].casefold()
+    return name.startswith("adapter") and name.endswith(".safetensors")
+
+
+def _require_file(entry: _fs.Entry, what: str) -> None:
+    """A weight file or index that is not a regular file cannot be hashed."""
+    if entry.kind != _fs.KIND_FILE:
+        shown = _KIND_WORDS.get(entry.kind, entry.kind)
+        raise CouldNotRead(
+            f"cannot read {entry.path}: {what} is {shown}, not a regular file"
+        )
+
+
+_KIND_WORDS = {
+    _fs.KIND_DANGLING_SYMLINK: "a dangling symlink",
+    _fs.KIND_SYMLINK_LOOP: "a symlink loop",
+    _fs.KIND_SPECIAL: "a fifo, socket or device",
+}
 
 
 def read_safetensors_header(path: Path) -> dict[str, dict]:
@@ -243,32 +288,129 @@ def read_safetensors_header(path: Path) -> dict[str, dict]:
 
 
 def _filter_config(config: dict) -> dict:
-    """Strip non-architectural fields from a model config dict."""
+    """Strip non-architectural fields from a model config dict.
+
+    Top-level keys only. A composite config (text_config, vision_config)
+    keeps its nested runtime fields, so those still change the hash.
+    """
     return {k: v for k, v in sorted(config.items()) if k not in EXCLUDED_CONFIG_FIELDS}
+
+
+def _short_repr(value: Any, limit: int = 60) -> str:
+    text = repr(value)
+    return text if len(text) <= limit else text[:limit] + "..."
 
 
 def _safetensors_inventory(path: Path) -> list[tuple[str, list[int], str]]:
     """Return a sorted list of (tensor_name, shape, dtype) tuples for one
-    safetensors file."""
+    safetensors file.
+
+    Raises ValueError naming the file and the tensor when an entry is not an
+    object, or has no shape or dtype of the right type. That used to escape
+    as a bare KeyError or TypeError that named neither.
+    """
     header = read_safetensors_header(path)
-    inv = sorted(
-        (name, list(t["shape"]), t["dtype"])
-        for name, t in header.items()
-    )
+    inv = []
+    for name, t in header.items():
+        if not isinstance(t, dict):
+            raise ValueError(
+                f"{path}: tensor {name!r}: header entry is a JSON "
+                f"{type(t).__name__}, not an object"
+            )
+        shape = t.get("shape")
+        dtype = t.get("dtype")
+        if not (isinstance(shape, list)
+                and all(type(d) is int and d >= 0 for d in shape)):
+            raise ValueError(
+                f"{path}: tensor {name!r}: shape must be a list of non-negative "
+                f"integers, got {_short_repr(shape)}"
+            )
+        if not isinstance(dtype, str):
+            raise ValueError(
+                f"{path}: tensor {name!r}: dtype must be a string, got "
+                f"{_short_repr(dtype)}"
+            )
+        inv.append((name, list(shape), dtype))
+    inv.sort()
     return inv
+
+
+def _read_config(model_dir: Path) -> dict | None:
+    """config.json as a dict, or None when the directory has none.
+
+    Read as UTF-8 whatever the locale. Anything that exists under that name
+    but cannot be read or parsed as a JSON object raises CouldNotRead: a
+    config that was not read has not been hashed.
+    """
+    cfg_path = model_dir / "config.json"
+    try:
+        os.lstat(cfg_path)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise CouldNotRead(
+            f"cannot read {cfg_path}: {exc.strerror or type(exc).__name__}"
+        ) from exc
+    cfg = _fs.read_json(cfg_path)
+    if not isinstance(cfg, dict):
+        raise CouldNotRead(
+            f"cannot read {cfg_path}: config is not a JSON object "
+            f"(it is a JSON {type(cfg).__name__})"
+        )
+    return cfg
+
+
+def safetensors_entries(model_dir: Path) -> list[_fs.Entry]:
+    """Every entry under `model_dir` named *.safetensors (any case, any depth),
+    sorted by relative path. Raises CouldNotRead for one that is not a
+    regular file (a dangling symlink, a loop, a fifo or a device), because it
+    cannot be hashed and must not be left out silently."""
+    found = [e for e in _fs.walk(model_dir) if _is_safetensors(e.rel)]
+    for e in found:
+        _require_file(e, "safetensors file")
+    return found
+
+
+def require_directory(path: Path) -> None:
+    """Raise CouldNotRead("not a directory: ...") unless `path` is a directory.
+
+    The wording is the one 0.5.0 printed for a missing or wrong-type model
+    directory, which scripts and the CLI tests match. Whether the directory
+    can be listed is left to `_fs.walk`, which raises for that.
+    """
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise CouldNotRead(f"not a directory: {path}") from exc
+    except ValueError as exc:
+        raise CouldNotRead(f"not a directory: {os.fspath(path)!r} ({exc})") from exc
+    except OSError:
+        return  # for example EACCES on a parent: walk reports it by name
+    if not stat.S_ISDIR(st.st_mode):
+        raise CouldNotRead(f"not a directory: {path}")
 
 
 def structural_fingerprint(model_dir: Path) -> dict[str, Any]:
     """Build a canonical structural fingerprint of a model directory.
 
     Returns a dict suitable for JSON serialization (and hashing).
-    The same directory should produce the same fingerprint across runs.
+    The same directory should produce the same fingerprint across runs,
+    locales and Python versions.
     Different model architectures should produce different fingerprints.
     The presence of an adapter file changes the fingerprint.
+
+    Raises CouldNotRead when the directory, a safetensors file, config.json
+    or the shard index cannot be read or parsed, and ValueError (naming the
+    file) for a malformed safetensors header.
+
+    Compatibility: for a flat directory (every .safetensors file at the top
+    level with a lowercase name) whose config has no "dtype" key, the
+    fingerprint is the one weightprobe 0.5.0 produced, so published pins
+    keep matching. tests/test_hash_compat.py holds that line.
     """
     model_dir = Path(model_dir).resolve()
-    if not model_dir.is_dir():
-        raise FileNotFoundError(f"not a directory: {model_dir}")
+    require_directory(model_dir)
+    entries = _fs.walk(model_dir)
 
     # `weightprobe_version` used to live in here as a stale "0.1.0" literal
     # (defect 5). It is gone rather than corrected: a tool version inside the
@@ -281,35 +423,52 @@ def structural_fingerprint(model_dir: Path) -> dict[str, Any]:
     }
 
     # 1. Architecture config (excluding runtime/training fields)
-    cfg_path = model_dir / "config.json"
-    if cfg_path.exists():
-        cfg = json.loads(cfg_path.read_text())
-        fp["config"] = _filter_config(cfg)
-    else:
-        fp["config"] = None
+    cfg = _read_config(model_dir)
+    fp["config"] = _filter_config(cfg) if cfg is not None else None
 
-    # 2. Per-safetensors-file tensor inventory (sorted for determinism)
-    safetensors_files = sorted(model_dir.glob("*.safetensors"))
+    # 2. Per-safetensors-file tensor inventory, keyed by relative posix path
+    #    and sorted by it. For a flat directory the key is the file name, as
+    #    it always was.
+    st_entries = [e for e in entries if _is_safetensors(e.rel)]
     fp["safetensors"] = []
-    for st_path in safetensors_files:
-        rel = st_path.name
-        inventory = _safetensors_inventory(st_path)
+    for e in st_entries:
+        _require_file(e, "safetensors file")
+        inventory = _safetensors_inventory(e.path)
         fp["safetensors"].append({
-            "filename": rel,
+            "filename": e.rel,
             "n_tensors": len(inventory),
             "tensors": inventory,
         })
 
     # 3. Shard index. Defect 3: without this, remapping which tensor lives
-    #    in which shard leaves the hash unchanged.
-    fp["shard_index"] = _shard_index(model_dir)
+    #    in which shard leaves the hash unchanged. At the top level the first
+    #    index by name is the one hashed, as in 0.5.0 (a repository that
+    #    ships both model.safetensors.index.json and
+    #    pytorch_model.bin.index.json keeps its digest). Indexes in
+    #    subdirectories are new with nested files and are listed apart, under
+    #    a key that only appears when there is one.
+    index_entries = [e for e in entries if _is_shard_index(e.rel)]
+    top = [e for e in index_entries if "/" not in e.rel]
+    nested = [e for e in index_entries if "/" in e.rel]
+    if top:
+        _require_file(top[0], "shard index")
+        fp["shard_index"] = _read_shard_index(top[0].path, top[0].rel)
+    else:
+        fp["shard_index"] = None
+    if nested:
+        listed = []
+        for e in nested:
+            _require_file(e, "shard index")
+            listed.append(_read_shard_index(e.path, e.rel))
+        fp["nested_shard_indexes"] = listed
 
     # 4. Adapter detection. Defect 4: this was a single exists() check for
     #    `adapter.safetensors`, while the HuggingFace/PEFT convention is
     #    `adapter_model.safetensors` - which inventory.py already knew about.
     #    So has_adapter read False for a conventionally-named adapter, and
-    #    that flag is one of the properties the AIBOM publishes.
-    adapters = sorted(p.name for p in model_dir.glob("adapter*.safetensors"))
+    #    that flag is one of the properties the AIBOM publishes. It now also
+    #    sees nested and uppercase names.
+    adapters = sorted(e.rel for e in st_entries if _is_adapter(e.rel))
     fp["adapters"] = adapters
     fp["has_adapter"] = bool(adapters)
 
@@ -323,7 +482,9 @@ def structural_fingerprint(model_dir: Path) -> dict[str, Any]:
 def compute_hash(model_dir: Path) -> tuple[str, dict]:
     """Compute the structural hash of a model directory.
 
-    Returns (hex_digest, fingerprint_dict).
+    Returns (hex_digest, fingerprint_dict). A directory with no tensors still
+    gets a digest, which covers no weights: callers check
+    fingerprint["total_tensors"] and say so (the CLI warns, verify refuses).
     """
     fp = structural_fingerprint(model_dir)
     canonical = json.dumps(fp, sort_keys=True, separators=(",", ":")).encode()

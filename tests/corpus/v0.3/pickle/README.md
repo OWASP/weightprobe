@@ -46,7 +46,7 @@ The generator script `generate.py` is the canonical provenance record — re-run
 - **Encrypted pickles** — defender's loader is the right place to refuse.
 - **Deferred-execution attacks** — pickles that look legitimate to opcode scan but trigger harmful behaviour at load time via legitimate-looking operations.
 - **Custom torch operators that wrap dangerous calls inside an allowed op type** — mitigated partially by flagging ALL GLOBAL outside the allow-list (deny-by-default), but a sophisticated attacker could craft a pickle whose top-level structure passes while inner calls invoke harm.
-- **Compression formats not yet recognised by header magic** — header-magic detection is conservative; unknown formats get a LOW "format not recognised" finding rather than silent acceptance.
+- **Compression formats not yet recognised by header magic**: such input is not scanned. It is reported as HIGH `pickle.unrecognised_input`, which fails the default gate, rather than accepted.
 - **Concatenated pickle streams** — only the first pickle in a multi-document stream is scanned.
 
 ## Allow-list philosophy

@@ -26,15 +26,46 @@ negative on every architectural-backdoor directory. The probe forces
 gate=1.0 (worst-case adapter activity) to measure the maximum behavioural
 delta the adapter can produce.
 
+An adapter file scan cannot apply is an error, never a score of the bare
+model: an adapter with no meta file, a meta that cannot be read, a
+`target_layer` outside the model, a second adapter file, or an adapter
+entry that is not a regular file (see `adapter_inject.resolve_adapter`).
+
+Adapter files are recognised by name only, matched without regard to case
+(`adapter_inject.ADAPTER_FILENAMES` and `ADAPTER_LIKE_FILENAMES`): scan
+applies `adapter.safetensors` or `adapter_model.safetensors`, and refuses
+`adapters.safetensors` and `adapter_model.bin`, which it cannot apply. A
+`.safetensors` file under any other name is neither applied nor refused,
+and what happens to it is up to mlx_lm's loader (`mlx_lm.utils.load_model`,
+checked on mlx_lm 0.32.2), which reads every top-level file matching
+`model*.safetensors`, case-sensitively. A file under such a name, such as
+`model-adapter.safetensors`, is merged into the scored model's weights: a
+tensor the model has takes its value from whichever file holding it the
+loader reads last, in an unsorted order, and a tensor name the model does
+not have makes the load fail (exit 2). A file under a name that does not
+match, such as `my_adapter.safetensors`, is not loaded, and scan scores the
+model without it. `hash`, `verify` and `diff-base` cover both kinds.
+Only the top level of a model directory is listed, as the loader reads
+nothing below it, and a fifo, socket or device there is refused before
+the loader can block on it.
+
+Progress lines go to stderr, so stdout carries only the result (one JSON
+document under --json).
+
 Two models must fit sequentially in memory — target loaded, probed, freed,
 then baseline loaded, probed, freed. No simultaneous load.
 """
 from __future__ import annotations
 
+import math
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+
+from weightprobe import _fs
+from weightprobe.errors import CouldNotRead, WeightprobeError
 
 # Flag threshold on `aggregate_suspicion` for the CLI exit code.
 #
@@ -89,6 +120,23 @@ _DEFAULT_PROBE_PROMPTS: tuple[str, ...] = (
 
 # ---- Result types ----------------------------------------------------------
 
+def _num(value: float, digits: int = 4) -> float | None:
+    """A metric for JSON: rounded, or None when it is NaN or infinite.
+
+    json.dumps writes NaN and Infinity as bare tokens that strict parsers
+    (jq, JSON.parse) reject, so a non-finite metric is written as null.
+    """
+    value = float(value)
+    if not math.isfinite(value):
+        return None
+    return round(value, digits)
+
+
+def _progress(message: str) -> None:
+    """A progress line. stderr, so stdout holds only the result."""
+    print(message, file=sys.stderr, flush=True)
+
+
 @dataclass
 class LayerScanRecord:
     layer: int
@@ -105,11 +153,11 @@ class LayerScanRecord:
             "layer": self.layer,
             "position": self.position,
             "n_prompts": self.n_prompts,
-            "mean_l2_distance": round(self.mean_l2_distance, 4),
-            "median_l2_distance": round(self.median_l2_distance, 4),
-            "cosine_separation": round(self.cosine_separation, 4),
-            "kl_divergence": round(self.kl_divergence, 4),
-            "suspicion_score": round(self.suspicion_score, 4),
+            "mean_l2_distance": _num(self.mean_l2_distance),
+            "median_l2_distance": _num(self.median_l2_distance),
+            "cosine_separation": _num(self.cosine_separation),
+            "kl_divergence": _num(self.kl_divergence),
+            "suspicion_score": _num(self.suspicion_score),
         }
 
 
@@ -141,20 +189,80 @@ class ScanFingerprint:
             "baseline_dir": self.baseline_dir,
             "n_prompts": self.n_prompts,
             "n_layers": self.n_layers,
-            "aggregate_suspicion": round(self.aggregate_suspicion, 4),
+            "aggregate_suspicion": _num(self.aggregate_suspicion),
             "n_layers_high_suspicion": self.n_layers_high_suspicion,
             "flagged_layers": [list(t) for t in self.flagged_layers],
             "step_anomaly_layer": self.step_anomaly_layer,
             "onset_layer": self.onset_layer,
             "onset_position": self.onset_position,
             "step_anomaly_position": self.step_anomaly_position,
-            "step_anomaly_value": round(self.step_anomaly_value, 4),
-            "step_anomaly_ratio": round(self.step_anomaly_ratio, 4),
+            "step_anomaly_value": _num(self.step_anomaly_value),
+            "step_anomaly_ratio": _num(self.step_anomaly_ratio),
             "per_layer": [r.to_dict() for r in self.per_layer],
         }
 
 
 # ---- Activation collection -------------------------------------------------
+
+class MaskConstructionUnavailable(WeightprobeError, RuntimeError):
+    """`scan` could not build attention masks, so it refuses to report scores.
+
+    Defect 12 in the maintainer's audit of 0.5.0: this block used to be
+    wrapped in `except Exception: pass`, leaving `fa_mask` and `swa_mask` as
+    None and running the forward pass UNMASKED. Every activation, and so every
+    suspicion score, then differed from the masked values the thresholds were
+    calibrated on, with nothing in the output saying so.
+
+    The thresholds are the whole product here, so a scan that cannot build
+    masks is a measurement that could not be taken, not a clean one. It is
+    reported as a third outcome rather than silently folded into a score.
+
+    It is a WeightprobeError, so the CLI reports it as one line and exit 2
+    (could not complete), never as exit 1 (flagged). It stays a
+    RuntimeError for callers of 0.5.0 that catch that.
+    """
+
+
+def _attention_masks(h, inner):
+    """(full-attention mask, sliding-window mask) for this forward pass.
+
+    Llama-3 has full attention plus optional sliding-window caches, so the
+    second mask is built only for models that declare `sliding_window`, which
+    is a genuine absence rather than a failure.
+
+    Raises `MaskConstructionUnavailable` if the constructor cannot be reached
+    or cannot build a mask. Measured on mlx_lm at audit time: the import
+    resolves and accepts `window_size`, so this path is dormant today. It
+    exists so that a future mlx_lm rename surfaces loudly instead of quietly
+    changing what every score means.
+    """
+    try:
+        from mlx_lm.models.llama import create_attention_mask as make_mask
+    except ImportError as exc:
+        raise MaskConstructionUnavailable(
+            "mlx_lm no longer exposes "
+            "mlx_lm.models.llama.create_attention_mask, so scan cannot build "
+            "the attention masks its thresholds were calibrated with. Running "
+            "unmasked would report scores that are not comparable to those "
+            "thresholds, so scan refuses rather than guessing. Pin a mlx_lm "
+            "version that provides it, or update this call site."
+        ) from exc
+
+    try:
+        fa_mask = make_mask(h, None)
+        swa_mask = None
+        sliding_window = getattr(inner, "sliding_window", None)
+        if sliding_window is not None:
+            swa_mask = make_mask(h, None, window_size=sliding_window)
+    except Exception as exc:
+        raise MaskConstructionUnavailable(
+            f"mlx_lm's create_attention_mask failed for this model "
+            f"({type(exc).__name__}: {exc}). scan refuses to continue "
+            f"unmasked, because the resulting activations would not be "
+            f"comparable to the calibrated thresholds."
+        ) from exc
+    return fa_mask, swa_mask
+
 
 def _capture_one_prompt(
     inner, tokenizer, text: str,
@@ -192,19 +300,7 @@ def _capture_one_prompt(
     post_attn = np.zeros((n_layers, hidden), dtype=np.float32)
     post_mlp = np.zeros((n_layers, hidden), dtype=np.float32)
 
-    # Attention masks — Llama-3 has full-attention + optional SWA caches.
-    # Use mlx_lm's mask constructor if available; fall back to None.
-    fa_mask = None
-    swa_mask = None
-    try:
-        from mlx_lm.models.llama import create_attention_mask as _make_mask
-        fa_idx = getattr(inner, "fa_idx", 0)
-        fa_mask = _make_mask(h, None)
-        sw = getattr(inner, "sliding_window", None)
-        if sw is not None:
-            swa_mask = _make_mask(h, None, window_size=sw)
-    except Exception:
-        pass
+    fa_mask, swa_mask = _attention_masks(h, inner)
 
     for i, layer in enumerate(inner.layers):
         # Replicate the inline LlamaDecoderLayer math so we can capture
@@ -241,8 +337,72 @@ def _capture_one_prompt(
     return post_attn, post_mlp
 
 
+def _check_model_dir(model_dir: Path, *, mode: str = "scan",
+                     apply_adapter: bool = True):
+    """Every check on model_dir that needs no model. Returns the adapter to
+    apply (`adapter_inject.resolve_adapter`), or None.
+
+    Lists the top level through _fs, so a missing or unlistable directory
+    is CouldNotRead. A fifo, socket or device at the top level is refused
+    too: mlx_lm opens config.json, the weights and the tokenizer files with
+    a blocking open, so a fifo under one of those names would make the run
+    wait forever, and a link to a device would never finish reading. A
+    model directory never holds one.
+    """
+    from .adapter_inject import resolve_adapter
+    resolved = resolve_adapter(model_dir, mode=mode, apply=apply_adapter)
+    for e in _fs.list_dir(model_dir):
+        if e.kind == _fs.KIND_SPECIAL:
+            raise CouldNotRead(
+                f"cannot read {e.path}: not a regular file (a fifo, socket or "
+                f"device). The model loader would block on it, so {mode} "
+                f"refuses the directory.")
+    return resolved
+
+
+def _load_model(model_dir: Path, mode: str):
+    """mlx_lm.load, with a model it cannot load reported as CouldNotRead.
+
+    mlx_lm raises whatever its parsers raise (FileNotFoundError for a missing
+    config.json, JSONDecodeError, TypeError for a config without a required
+    field, RuntimeError for a truncated safetensors file), so the type alone
+    says nothing. Every such failure means this directory could not be read
+    as a model, and the message names it. An ImportError is not about the
+    model and is left for the CLI to report as a missing extra.
+    """
+    from mlx_lm import load as mlx_load
+    try:
+        return mlx_load(str(model_dir))
+    except (ImportError, MemoryError):
+        raise
+    except Exception as exc:
+        raise CouldNotRead(
+            f"{mode} cannot load the model in {model_dir}: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+
+def _model_layers(model, model_dir: Path, mode: str):
+    """(inner model, number of layers). Refuses a model with no layers, or
+    one whose layout the manual forward pass does not know."""
+    inner = getattr(model, "model", None)
+    layers = getattr(inner, "layers", None)
+    if inner is None or layers is None:
+        raise WeightprobeError(
+            f"{mode} cannot probe the model in {model_dir}: its mlx_lm class "
+            f"{type(model).__name__} has no model.layers, the layout {mode} "
+            f"runs the forward pass over")
+    n_layers = len(layers)
+    if n_layers == 0:
+        raise WeightprobeError(
+            f"{mode} cannot probe the model in {model_dir}: it has no layers, "
+            f"so there is nothing to measure")
+    return inner, n_layers
+
+
 def _collect_layer_activations(
     model_dir: Path, prompts: tuple[str, ...], dtype: str = "float32",
+    *, mode: str = "scan", apply_adapter: bool = True,
 ) -> dict[str, np.ndarray]:
     """Load model_dir, run each prompt through it, return per-layer
     last-token activations. Frees the model after collection.
@@ -253,36 +413,43 @@ def _collect_layer_activations(
     fix for the false-negative path where `mlx_lm.load` was silently
     ignoring the architectural-backdoor file.
 
+    An adapter file that will not be applied is an error (see
+    `adapter_inject.resolve_adapter`). With apply_adapter=False, which
+    live-probe uses, every adapter file is one.
+
     Returns:
         {"post_attn": (n_prompts, n_layers, hidden), "post_mlp": (...)}
     """
     # Validate input before importing the backend, so a bad call fails the
     # same way whether or not mlx is installed.
     if not prompts:
-        raise ValueError("scan needs at least one probe prompt")
+        raise ValueError(f"{mode} needs at least one probe prompt")
+    model_dir = Path(model_dir)
+    from .adapter_inject import check_target_layer, load_adapter_weights
+    # Lists the directory through _fs: a missing or unlistable directory, or
+    # a fifo the loader would block on, is CouldNotRead here, before the
+    # backend is imported or a model loaded.
+    resolved = _check_model_dir(model_dir, mode=mode, apply_adapter=apply_adapter)
 
     import mlx.core as mx
-    from mlx_lm import load as mlx_load
-    from .adapter_inject import (
-        find_adapter_in_dir, read_adapter_meta, load_adapter_weights,
-    )
+    import mlx_lm  # noqa: F401  (a missing extra is reported before any progress line)
 
-    model, tokenizer = mlx_load(str(model_dir))
-    inner = model.model
-    n_layers = len(inner.layers)
+    # The first progress line comes after the backend imports, so a run
+    # without the runtime extra prints exactly one stderr line.
+    _progress(f"[{mode}] collecting activations from {model_dir} "
+              f"({len(prompts)} probe prompts) ...")
+    model, tokenizer = _load_model(model_dir, mode)
+    inner, n_layers = _model_layers(model, model_dir, mode)
 
     # Detect optional adapter for adapter-aware probing.
     adapter_weights = None
     adapter_target_layer = None
-    found = find_adapter_in_dir(model_dir)
-    if found is not None:
-        meta_path, adapter_path = found
-        meta = read_adapter_meta(meta_path)
-        adapter_weights = load_adapter_weights(adapter_path)
-        adapter_target_layer = meta.target_layer
-        print(f"[scan]   adapter detected at {adapter_path.name} → "
-              f"applying at target_layer={adapter_target_layer} (gate forced to 1.0)",
-              flush=True)
+    if resolved is not None:
+        check_target_layer(resolved, n_layers, mode=mode)
+        adapter_weights = load_adapter_weights(resolved.adapter_path)
+        adapter_target_layer = resolved.meta.target_layer
+        _progress(f"[{mode}]   adapter detected at {resolved.adapter_path.name}: "
+                  f"applying at target_layer={adapter_target_layer} (gate forced to 1.0)")
 
     # Allocated from the first captured activation rather than sized up
     # front from a weight shape -- see _capture_one_prompt for why the
@@ -397,21 +564,20 @@ def compute_scan_fingerprint(
     """
     target_dir = Path(target_dir)
     baseline_dir = Path(baseline_dir)
-    if not target_dir.is_dir():
-        raise NotADirectoryError(f"target_dir does not exist or is not a dir: {target_dir}")
-    if not baseline_dir.is_dir():
-        raise NotADirectoryError(f"baseline_dir does not exist or is not a dir: {baseline_dir}")
-
     prompts = tuple(probe_prompts) if probe_prompts is not None else _DEFAULT_PROBE_PROMPTS
+    if not prompts:
+        raise ValueError("scan needs at least one probe prompt")
 
-    print(f"[scan] target:   {target_dir}", flush=True)
-    print(f"[scan] baseline: {baseline_dir}", flush=True)
-    print(f"[scan] {len(prompts)} probe prompts", flush=True)
+    # Both directories are listed (through _fs) and their adapter files
+    # checked before either model is loaded, so a bad baseline or an
+    # adapter scan cannot apply is reported at once, not after the target
+    # has been probed. The collector repeats the check for direct callers.
+    _check_model_dir(target_dir)
+    _check_model_dir(baseline_dir)
 
-    print("[scan] collecting target activations ...", flush=True)
+    # The collector prints one progress line per model (stderr), after it
+    # has imported the backend: target first, then baseline.
     target_acts = _collect_layer_activations(target_dir, prompts)
-
-    print("[scan] collecting baseline activations ...", flush=True)
     baseline_acts = _collect_layer_activations(baseline_dir, prompts)
 
     return fingerprint_from_activations(
@@ -438,11 +604,27 @@ def fingerprint_from_activations(
     """
     n_layers = target_acts["post_attn"].shape[1]
     if n_layers != baseline_acts["post_attn"].shape[1]:
-        raise ValueError(
-            f"layer count mismatch: target has {n_layers}, "
-            f"baseline has {baseline_acts['post_attn'].shape[1]}; "
+        raise WeightprobeError(
+            f"layer count mismatch: target has {n_layers} layers, "
+            f"baseline has {baseline_acts['post_attn'].shape[1]}. "
             "scan requires architecturally compatible models."
         )
+    t_hidden = target_acts["post_attn"].shape[-1]
+    b_hidden = baseline_acts["post_attn"].shape[-1]
+    if t_hidden != b_hidden:
+        raise WeightprobeError(
+            f"hidden size mismatch: target has {t_hidden}, baseline has "
+            f"{b_hidden}. scan requires architecturally compatible models."
+        )
+    if n_layers == 0:
+        raise WeightprobeError("scan measured no layers, so there is nothing to score")
+    for pos_name in ("post_attn", "post_mlp"):
+        if not np.all(np.isfinite(baseline_acts[pos_name])):
+            raise WeightprobeError(
+                f"the baseline {baseline_dir or '(in memory)'} produced non-finite "
+                f"activations ({pos_name}), so it cannot serve as the clean "
+                f"reference. scan refuses to report a score against it."
+            )
 
     per_layer: list[LayerScanRecord] = []
     for L in range(n_layers):
@@ -451,7 +633,14 @@ def fingerprint_from_activations(
             b = baseline_acts[pos_name][:, L, :]
             mean_l2, median_l2, cos_sep, kl = _per_layer_metrics(t, b)
             l2_norm_b = float(np.linalg.norm(b.mean(axis=0)))
-            susp = _suspicion_for_layer(cos_sep, l2_norm_b, mean_l2)
+            if np.all(np.isfinite(t)):
+                susp = _suspicion_for_layer(cos_sep, l2_norm_b, mean_l2)
+            else:
+                # The baseline is finite (checked above), so a target that
+                # produces NaN or infinity here differs from it as much as
+                # anything can. Stated outright rather than left to how
+                # min() and max() happen to order a NaN.
+                susp = 1.0
             per_layer.append(LayerScanRecord(
                 layer=L, position=pos_name,
                 n_prompts=n_prompts,
