@@ -681,7 +681,14 @@ it names, and each fix was reviewed independently before it was committed.
   (a `WeightprobeError`) where they raised `FileNotFoundError` or
   `ValueError`. `tensors.MalformedSafetensors` is both a `CouldNotRead` and
   a `ValueError`. The package imports its modules on first use, so Ctrl-C
-  during start-up exits `130`.
+  during start-up exits `130`. That includes an interrupt that lands in
+  numpy's compiled modules, which report it as `ImportError:
+  numpy._core.multiarray failed to import`, or, on Python 3.10, in a class
+  being created, which reports it as a `RuntimeError`. Either used to escape
+  the handler and end in a traceback with exit `1`, in 1 run in 140 to 300
+  when Ctrl-C landed in the first 150 ms on 3.10 (three sweeps of 2,000 to
+  2,400 runs). A traceback that numpy prints itself can still precede the
+  `interrupted` line.
 - The sdist leaves out `tests/` (it shipped tests without their corpus) and
   carries `CHANGELOG.md` and `security.md`. Python 3.13 and 3.14 are
   declared and tested.

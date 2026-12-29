@@ -821,11 +821,86 @@ def test_sigint_during_start_up_never_shows_a_traceback_from_our_imports(tmp_pat
         assert not deferred.search(err), f"rc={rc}, a traceback through our imports:\n{err}"
         assert rc in (0, 1, 130, -signal.SIGINT), (rc, err)
         if rc == 130:
-            assert "Traceback" not in err
             assert err.endswith(": interrupted\n"), err
+            # numpy's compiled modules print the interrupt themselves before
+            # failing their import: import machinery, and the handler in
+            # __main__ that raised it, and nothing else.
+            frames = re.findall(r'File "([^"]+)"', err)
+            assert all(f.startswith("<frozen ") or re.search(r"weightprobe[/\\]__main__\.py$", f)
+                       for f in frames), err
         if rc == 1:
             # Only the interpreter's own start-up ends like this.
             assert _interrupted_in_interpreter_start_up(err), err
+
+
+class _InterruptedImport:
+    """Stands in for `weightprobe.cli`: its import delivers a real SIGINT to
+    this process and fails the way numpy (ImportError) or Python 3.10's class
+    creation (RuntimeError caused by the interrupt) does when one lands."""
+
+    def __init__(self, convert_to, send_sigint=True):
+        self.convert_to = convert_to
+        self.send_sigint = send_sigint
+
+    def find_spec(self, name, path, target=None):
+        if name == "weightprobe.cli":
+            return importlib.util.spec_from_loader(name, self)
+        return None
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        if not self.send_sigint:
+            raise self.convert_to("failed for a reason that is not an interrupt")
+        try:
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(5)
+        except KeyboardInterrupt as exc:
+            raise self.convert_to("numpy._core.multiarray failed to import") from exc
+        raise AssertionError("SIGINT was not delivered")
+
+
+@pytest.fixture
+def fake_cli_import(monkeypatch):
+    import weightprobe.__main__ as entry
+    monkeypatch.delitem(sys.modules, "weightprobe.cli", raising=False)
+    monkeypatch.setattr(entry, "_sigint_during_import", False, raising=False)
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield entry, (lambda finder: monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path]))
+    signal.signal(signal.SIGINT, previous)
+
+
+@pytest.mark.skipif(not _POSIX, reason="needs SIGINT")
+@pytest.mark.parametrize("convert_to", [ImportError, RuntimeError])
+def test_an_interrupt_turned_into_another_error_during_import_exits_130(
+        fake_cli_import, capsys, convert_to):
+    entry, install = fake_cli_import
+    install(_InterruptedImport(convert_to))
+    assert entry.main([]) == 130
+    assert capsys.readouterr().err == "weightprobe: interrupted\n"
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+@pytest.mark.skipif(not _POSIX, reason="needs SIGINT")
+@pytest.mark.parametrize("convert_to", [ImportError, RuntimeError])
+def test_an_import_error_with_no_interrupt_is_not_reported_as_one(
+        fake_cli_import, convert_to):
+    entry, install = fake_cli_import
+    install(_InterruptedImport(convert_to, send_sigint=False))
+    with pytest.raises(convert_to, match="not an interrupt"):
+        entry.main([])
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+@pytest.mark.skipif(not _POSIX, reason="needs SIGINT")
+def test_an_ignored_sigint_is_left_alone(fake_cli_import):
+    entry, install = fake_cli_import
+    install(_InterruptedImport(ImportError, send_sigint=False))
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    with pytest.raises(ImportError):
+        entry.main([])
+    assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
 
 
 # ---------------------------------------------------------------------------
