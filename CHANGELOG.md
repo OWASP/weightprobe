@@ -37,6 +37,23 @@ All notable changes to `weightprobe` are documented here. The project follows [K
   `weightprobe --version` matches `pyproject.toml`, the 0.4.1 defect. Actions
   are pinned to commit SHAs.
 
+### Fixed: `deser-scan` read class names as substrings
+
+- **A class name that merely contains a sink word was reported as HIGH.**
+  The callable check tested substrings against the whole dotted path, so
+  `langchain.agents.AgentExecutor` matched `exec`, `mypkg.filesystem.FileSystem`
+  matched `system` and `numpy.core.executor.Run` matched both, even though the
+  module docstring promises the framework allowlist keeps the false-positive
+  rate near zero on real snapshots. Measured before the fix: all three came
+  back `HIGH / deser.dangerous_class`; `tests/test_deser_scan.py` gained two
+  tests that failed on the unfixed code and pass after it.
+
+  The check now compares whole dotted segments, with a leading and trailing
+  underscore stripped, so `myapp.exec.Run` and `pkg.system.Helper` are still
+  HIGH while `AgentExecutor`, `execution` and `filesystem` are not. Rule IDs,
+  severities for real sinks and exit codes are unchanged; a class that is
+  neither a known sink nor on the allowlist is still MEDIUM.
+
 ### Fixed: `spectral` and `diff-base` crashed without mlx
 
 - **Both modes required mlx, which installs only on Apple Silicon**, while

@@ -26,6 +26,10 @@ pickle. A raw-text regex pass runs alongside the structured walk to catch YAML
 the structured parser can't load and literal patterns in unparsed blobs.
 
 DOES NOT catch (honest limitations — mirror the v0.3 mcp/pickle-deep posture):
+  - A class whose *name* merely contains a sink word (`AgentExecutor`,
+    `FileSystem`, `execution`) is not flagged. The callable check compares
+    whole dotted segments, so only a segment such as `exec`, `system` or
+    `popen` counts.
   - Whether the CONSUMING loader actually has an allowlist. A MEDIUM
     class-from-string ref is safe if the target framework allow-lists it; we
     cannot know the consumer's gate from the artifact alone. MEDIUM = review.
@@ -67,13 +71,16 @@ DANGEROUS_MODULE_ROOTS = frozenset({
     "operator", "functools", "asyncio", "signal", "timeit", "venv",
 })
 
-# Substrings in a dotted path or string value that indicate an exec/exfil sink.
-DANGEROUS_CALLABLE_SUBSTRINGS = (
-    "system", "popen", "spawn", "exec", "eval", "check_output", "check_call",
-    "call(", ".run(", "__import__", "import_module", "getattr", "compile(",
-    "fromstring", "load_module", "create_subprocess", "b64decode", "loads(",
-    "__reduce__", "__reduce_ex__", "Popen", "execv", "execve", "execl",
-)
+# Dotted-path segments that name an exec/exfil sink. Matched as whole
+# segments, so an innocent name such as `AgentExecutor`, `execution` or
+# `filesystem` is not read as `exec` or `system`, while `myapp.exec.Run` and
+# `pkg.system.Helper` still are.
+DANGEROUS_CALLABLE_SEGMENTS = frozenset({
+    "system", "popen", "popen2", "spawn", "exec", "eval", "execl", "execv",
+    "execve", "check_output", "check_call", "create_subprocess", "compile",
+    "getattr", "setattr", "fromstring", "loads", "load_module",
+    "import_module", "import", "b64decode", "reduce", "reduce_ex",
+})
 
 # Module roots that are the EXPECTED, benign content of an agent artifact
 # (framework component/tool/action classes) or safe stdlib value types. A
@@ -153,12 +160,21 @@ def _module_root(dotted: str) -> str:
     return dotted.strip().split(".", 1)[0]
 
 
+def _has_dangerous_segment(dotted: str) -> bool:
+    """True when a dotted path has a segment that names an exec sink."""
+    for segment in dotted.strip().lower().split("."):
+        if segment in DANGEROUS_CALLABLE_SEGMENTS:
+            return True
+        if segment.strip("_") in DANGEROUS_CALLABLE_SEGMENTS:
+            return True
+    return False
+
+
 def _classify_class_ref(dotted: str, location: str) -> DeserFinding | None:
     """Classify a class-from-string reference value."""
     dotted = dotted.strip()
     root = _module_root(dotted)
-    low = dotted.lower()
-    if root in DANGEROUS_MODULE_ROOTS or any(s.lower() in low for s in DANGEROUS_CALLABLE_SUBSTRINGS):
+    if root in DANGEROUS_MODULE_ROOTS or _has_dangerous_segment(dotted):
         return DeserFinding(
             "HIGH", "deser.dangerous_class",
             f"class-from-string references a code-exec primitive: {dotted!r} "

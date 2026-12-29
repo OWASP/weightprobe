@@ -60,6 +60,27 @@ def test_plain_string_not_flagged(tmp_path):
     assert r.is_clean, [f.to_dict() for f in r.findings]
 
 
+def test_framework_class_containing_exec_is_clean(tmp_path):
+    # `AgentExecutor` holds "exec" as a substring but names no sink, and
+    # `langchain` is a framework root the gate treats as expected content.
+    r = _scan_obj(tmp_path, {"type": "langchain.agents.AgentExecutor",
+                             "nested": {"tool_type": "numpy.core.executor.Run"}})
+    assert r.is_clean, [f.to_dict() for f in r.findings]
+
+
+def test_innocent_word_with_system_or_exec_is_not_high(tmp_path):
+    # `filesystem` and `execution` are not `system` and `exec`.
+    r = _scan_obj(tmp_path, {"type": "mypkg.filesystem.FileSystem",
+                             "tool_type": "myapp.execution.Runner"})
+    assert not any(f.severity == "HIGH" for f in r.findings), [f.to_dict() for f in r.findings]
+
+
+def test_exec_sink_segment_is_still_high(tmp_path):
+    r = _scan_obj(tmp_path, {"type": "myapp.exec.Run",
+                             "tool_type": "pkg.system.Helper"})
+    assert "deser.dangerous_class" in _rules(r)
+
+
 def test_report_shape(tmp_path):
     r = _scan_obj(tmp_path, {"type": "os.system"})
     d = r.to_dict()
