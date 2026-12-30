@@ -405,6 +405,10 @@ software, Apache-2.0, 2026. https://github.com/OWASP/weightprobe
 
 See [CITATION.cff](https://github.com/OWASP/weightprobe/blob/main/CITATION.cff), which GitHub reads for the **Cite this repository** button.
 
+## History
+
+weightprobe was initially built by Bodhisattva Das while working at RUDRA Cybersecurity.
+
 ## License
 
 Apache License 2.0. See [LICENSE](https://github.com/OWASP/weightprobe/blob/main/LICENSE) and [NOTICE](https://github.com/OWASP/weightprobe/blob/main/NOTICE). If you redistribute weightprobe or a derivative of it, the Apache License requires you to carry the attribution in NOTICE with it.
