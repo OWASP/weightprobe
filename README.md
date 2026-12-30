@@ -376,7 +376,7 @@ The module docstrings list each mode's other blind spots.
 - From the H5\* report: cryptographic verification of OpenSSF sigstore bundles in `mcp` sub-check B (currently presence-only), an AST-based JS/TS analyzer for `mcp` sub-check D (currently regex-only, with an explicit precision-caveat finding), byte-pattern signatures for known evasion idioms (bytes-indirection module-name assembly), and recursive detection of nested pickles in BINBYTES blobs (with an FP-rate evaluation against a real-model corpus).
 - Further out: data-flow analysis for `mcp` sub-check D (to close the `importlib` plus bytes-indirection gap), loader-integration hooks for deferred-execution pickle attacks, a `wheel-verify` mode (Python wheel integrity against PyPI sigstore, for the LiteLLM supply-chain class) and an `agent-skill` mode (HF and ClawHub agent skill scanning).
 
-## Honest defence framing
+## Defensive Component
 
 weightprobe is **defence in depth**, not a complete defence. Every detection mode has documented blind spots (see [Known limits](https://github.com/OWASP/weightprobe/blob/main/README.md#known-limits), the module docstrings and the [H5\* report](https://github.com/OWASP/weightprobe/blob/main/tests/corpus/v0.3/h5_adversarial/H5_REPORT.md)). Defenders should layer:
 
@@ -385,7 +385,8 @@ weightprobe is **defence in depth**, not a complete defence. Every detection mod
 3. **OWASP AIBOM:** component inventory
 4. **Microsoft AGT or equivalent:** MCP runtime governance
 5. **Sandboxed unpicklers:** deferred-execution mitigation for pickle
-6. **Behavioural monitoring:** the catch-all for "we missed something"
+6. **StateLens:** runtime prompt screening from the model's hidden states
+7. **Behavioural monitoring:** the catch-all for "we missed something"
 
 Any single layer can be evaded. The whole stack is hard to evade.
 
@@ -395,7 +396,7 @@ See [CONTRIBUTING.md](https://github.com/OWASP/weightprobe/blob/main/CONTRIBUTIN
 
 ## Citing weightprobe
 
-Releases will be archived on Zenodo, and the DOI will be listed here. Until then, cite the repository:
+Cite the repository:
 
 ```
 B. Das, "OWASP weightprobe: ingest-time supply-chain defence for AI artifacts",
