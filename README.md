@@ -18,7 +18,7 @@ It also signs model directories with OpenSSF-style ed25519 manifests and emits O
 
 ## Status
 
-The latest release is **0.5.0** (2026-12-29), the first from the OWASP repository. Releases are published to [PyPI](https://pypi.org/project/weightprobe/) by this repository's release workflow. Releases will be archived on Zenodo. The project is an OWASP Incubator project: see [owasp.org/projects/weightprobe](https://owasp.org/projects/weightprobe).
+The latest release is **0.5.0** (2026-12-29), the first from the OWASP repository. Releases are published to [PyPI](https://pypi.org/project/weightprobe/) by this repository's release workflow. The project is an OWASP Incubator project: see [owasp.org/projects/weightprobe](https://owasp.org/projects/weightprobe).
 
 ## What's changed since 0.3
 
@@ -404,6 +404,10 @@ software, Apache-2.0, 2026. https://github.com/OWASP/weightprobe
 ```
 
 See [CITATION.cff](https://github.com/OWASP/weightprobe/blob/main/CITATION.cff), which GitHub reads for the **Cite this repository** button.
+
+## History
+
+weightprobe was initially built by Bodhisattva Das while working at RUDRA Cybersecurity.
 
 ## License
 
